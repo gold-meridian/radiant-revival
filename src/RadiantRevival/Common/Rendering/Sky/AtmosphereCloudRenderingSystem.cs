@@ -528,7 +528,7 @@ public static class AtmosphereCloudRenderingSystem
         Main.spriteBatch.Restart(ss);
     }
 
-    private static void ModifySunlightColor(SystemLoader.DelegateModifySunLightColor orig, ref Color backgroundColor, ref Color tileLightColor)
+    private static void ModifySunlightColor(SystemLoader.DelegateModifySunLightColor orig, ref Color tileLightColor, ref Color backgroundColor)
     {
         var darkeningBump = Utils.GetLerpValue(0f, 0.13f, DayProgress, true) * Utils.GetLerpValue(1f, 0.87f, DayProgress, true);
         var darkeningFactor = MathF.Pow(darkeningBump, 0.8f);
