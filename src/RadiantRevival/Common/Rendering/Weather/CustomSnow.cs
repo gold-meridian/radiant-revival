@@ -362,8 +362,7 @@ public static class CustomSnow
                 Data.Instance.SnowflakeTarget.Target,
                 Data.Instance.SnowflakeNormalTarget.Target,
                 Data.Instance.SnowflakePositionTarget.Target,
-            ]
-        );
+            ], clearColor: Color.Transparent);
 
         var fov = MathF.PI * 0.5f;
         var cameraSize = Main.ScreenSize.ToVector2();
@@ -433,7 +432,7 @@ public static class CustomSnow
             Texture = Data.Instance.SnowflakePositionTarget.Target,
             Sampler = SamplerState.LinearClamp
         };
-        shader.Parameters.reflectivityInterpolant = skyOpacity * 0.72f;
+        shader.Parameters.reflectivityInterpolant = skyOpacity * 4f;
         shader.Parameters.renderOnlyForeground = foreground;
         shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
         shader.Apply();

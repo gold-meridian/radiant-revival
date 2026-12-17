@@ -40,7 +40,7 @@ public static class AuroraReplacement
         using (new RenderTargetScope([
             auroraLease.Target,
             depthLease.Target,
-        ]))
+        ], clearColor: Color.Transparent))
         {
             RenderIntoTargets();
         }
