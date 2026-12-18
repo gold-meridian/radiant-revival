@@ -167,6 +167,8 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     float4 reflectedColor = tex2D(screenTexture, reflectedUv);
     
     float baseBrightness = dot(baseColor.rgb, float3(0.3, 0.6, 0.1));
+    darkeningFactor *= smoothstep(0, 0.01, baseBrightness);
+    
     float reflectionBrightness = dot(reflectedColor.rgb, float3(0.3, 0.6, 0.1));
     float brightnessDifference = reflectionBrightness - baseBrightness;
     
