@@ -126,12 +126,6 @@ float4 ApplyPostProcessing(float4 baseResult, bool shimmer)
 {
     float4 postProcessedResult = baseResult;
     
-    if (shimmer)
-    {
-        float3 bright = OverlayBlend(postProcessedResult.rgb, float3(1, 0.93, 1));
-        postProcessedResult.rgb = bright;
-    }
-    
     return postProcessedResult;
 }
 
@@ -147,7 +141,7 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     bool honey = liquidTypeData.g >= 0.01;
     bool shimmer = liquidTypeData.b >= 0.01;
     
-    if (lava || honey)
+    if (lava || honey || shimmer)
         return baseColor;
     
     // Determine the local location of
