@@ -14,6 +14,7 @@ partial class TargetChunkManager
 
     private static void ApplyCaptureHooks()
     {
+        IL_CaptureCamera.DrawTick += DrawTick_ScaleCapture;
         IL_CaptureInterface.ModeEdgeSelection.DrawCursors += DrawCursors_ExpandBounds;
         IL_CaptureInterface.ModeEdgeSelection.DrawMarkedArea += ExpandSelectionBounds;
         IL_CaptureInterface.ModeDragBounds.DrawMarkedArea += ExpandSelectionBounds;
@@ -56,7 +57,6 @@ partial class TargetChunkManager
 
         var minIndex = VariableIndex.Invalid;
         var maxIndex = VariableIndex.Invalid;
-
         c.GotoNext(
             x => x.MatchStloc(out minIndex),
             x => x.MatchLdloc(minIndex),
