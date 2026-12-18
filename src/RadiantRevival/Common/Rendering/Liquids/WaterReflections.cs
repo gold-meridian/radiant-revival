@@ -67,8 +67,6 @@ public static class WaterReflections
     [ModSystemHooks.PostUpdateNPCs]
     internal static void Update()
     {
-        Main.time += 7;
-
         SurfaceTurbulenceTimer += float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceSpeed;
     }
 
@@ -178,7 +176,7 @@ public static class WaterReflections
             sb.Draw(Main.waterTarget.Texture, waterMaskOffset, Color.White);
             sb.End();
         }
-        Settings = CreateDefaultSettings();
+
         using var waterSdf = ProcessSdf(waterMask.Target, true,
         [
             -Vector2.UnitY
