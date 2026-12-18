@@ -221,6 +221,8 @@ public static partial class TargetChunkManager
                 orig(self);
             }
         };
+
+        ApplyCaptureHooks();
     }
 
     private static bool NeedsChunks()
