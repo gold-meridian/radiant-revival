@@ -11,7 +11,7 @@ namespace RenderReprise.Common;
 
 public static partial class TargetChunkManager
 {
-    private sealed class WorldPass(Point size, ChunkGrid grid) : IDisposable
+    private sealed class WorldPass(CameraCapture? camera, Point size, ChunkGrid grid) : IDisposable
     {
         public bool HasLighting { get; private set; }
 
@@ -31,7 +31,7 @@ public static partial class TargetChunkManager
             }
         }
 
-        public Vector2 Anchor => position;
+        public Vector2 Anchor => camera?.Anchor ?? position;
 
         public bool ShowMap => mapStyle == 2;
 
@@ -43,7 +43,7 @@ public static partial class TargetChunkManager
         private readonly Point viewport = Main.ScreenSize;
         private readonly Vector2 zoom = Main.GameViewMatrix.RenderZoom;
         private readonly Vector2 translation = Main.GameViewMatrix.Translation;
-        private readonly Vector2 origin = Main.Camera.ScaledPosition;
+        private readonly Vector2 origin = camera?.Origin ?? Main.Camera.ScaledPosition;
 
         private readonly SpriteViewMatrix chunkView = new(Graphics.Device)
         {
@@ -62,6 +62,7 @@ public static partial class TargetChunkManager
         {
             if (index == 0)
             {
+                camera?.SaveBackground();
                 PrepareLighting();
                 HasLighting = true;
             }
@@ -70,7 +71,7 @@ public static partial class TargetChunkManager
                 state.Restore();
             }
 
-            WorldUpdateStepper.DrawnThisUpdate = drawn || index > 0;
+            WorldUpdateStepper.DrawnThisUpdate = drawn || index > 0 || camera is not null;
             Main.screenPosition = origin + grid[index].Offset.ToVector2();
             Main.GameViewMatrix = chunkView;
             Main.GameZoomTarget = 1f;
@@ -83,7 +84,11 @@ public static partial class TargetChunkManager
             Main.renderCount = 1;
             try
             {
-                scope = scratch.Scope(clearColor: Color.Transparent);
+                if (camera is null)
+                {
+                    scope = scratch.Scope(clearColor: Color.Transparent);
+                }
+
                 Main.instance.RenderToTargets();
             }
             finally
@@ -91,7 +96,14 @@ public static partial class TargetChunkManager
                 Main.renderCount = renderCount;
             }
 
-            Graphics.Device.Clear(Color.Transparent);
+            if (camera is not null)
+            {
+                camera.BeginChunk(grid[index].Offset);
+            }
+            else
+            {
+                Graphics.Device.Clear(Color.Transparent);
+            }
         }
 
         private void PrepareLighting()
@@ -100,15 +112,18 @@ public static partial class TargetChunkManager
             //       engines like this here... could be good to make it part of
             //       the extended engine API?
 
-            var area = Main.GetAreaToLight();
+            var area = camera?.Area ?? Main.GetAreaToLight();
 
             if (Lighting._activeEngine is LightingEngine engine)
             {
-                Lighting.LightTiles(area);
-
-                if (engine._activeProcessedArea.Contains(area))
+                if (camera is null)
                 {
-                    return;
+                    Lighting.LightTiles(area);
+
+                    if (engine._activeProcessedArea.Contains(area))
+                    {
+                        return;
+                    }
                 }
 
                 engine._state = LightingEngine.EngineState.Scan;
@@ -135,7 +150,7 @@ public static partial class TargetChunkManager
                     Main.renderCount = 99;
                 }
 
-                var steps = Main.renderCount == 99 ? 3 : 1;
+                var steps = camera is not null || Main.renderCount == 99 ? 3 : 1;
                 for (var i = 0; i < steps; i++)
                 {
                     Lighting.LightTiles(area);
@@ -153,24 +168,30 @@ public static partial class TargetChunkManager
         public bool Advance()
         {
             var chunk = grid[index];
-            var source = chunk.Source;
-
-            scope?.Dispose();
-            scope = null;
-
-            var location = chunk.Destination;
-            if (view.Effects.HasFlag(SpriteEffects.FlipVertically))
+            if (camera is not null)
             {
-                source.Y = size.Y - source.Bottom;
-                location.Y = viewport.Y - 2 * translation.Y - location.Y - source.Height;
+                camera.EndChunk(scratch.Target, chunk);
             }
-
-            var sb = Main.spriteBatch;
-            sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, PresentationSampler, DepthStencilState.None, RasterizerState.CullNone);
+            else
             {
-                sb.Draw(scratch.Target, location * zoom, source, Color.White, 0f, Vector2.Zero, zoom, SpriteEffects.None, 0f);
+                scope?.Dispose();
+                scope = null;
+
+                var source = chunk.Source;
+                var location = chunk.Destination;
+                if (view.Effects.HasFlag(SpriteEffects.FlipVertically))
+                {
+                    source.Y = size.Y - source.Bottom;
+                    location.Y = viewport.Y - 2 * translation.Y - location.Y - source.Height;
+                }
+
+                var sb = Main.spriteBatch;
+                sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, PresentationSampler, DepthStencilState.None, RasterizerState.CullNone);
+                {
+                    sb.Draw(scratch.Target, location * zoom, source, Color.White, 0f, Vector2.Zero, zoom, SpriteEffects.None, 0f);
+                }
+                sb.End();
             }
-            sb.End();
 
             return ++index < grid.Count;
         }
@@ -187,19 +208,27 @@ public static partial class TargetChunkManager
             PlayerInput.SetZoom_Unscaled();
             PlayerInput.SetZoom_MouseInWorld();
             WorldUpdateStepper.DrawnThisUpdate = drawn;
+
+            if (camera is not null)
+            {
+                state.Restore();
+            }
         }
     }
 
     private static int MovementPadding => 16 * 2;
     public static int ExtraViewPadding => 192 - MovementPadding;
 
-    public static bool CanAdvanceAnimations => pass is null || pass.IsLast;
+    public static bool CanAdvanceAnimations => capture is null && (pass is null || pass.IsLast);
+
+    public static bool DrawEntities => capture?.Settings.CaptureEntities ?? true;
 
     // TODO: Point obviously looks better but Linear could help with legibility
     //       in extremes?  Maybe turn into a config option later...
     private static SamplerState PresentationSampler => SamplerState.PointClamp;
 
     private static WorldPass? pass;
+    private static CameraCapture? capture;
     private static GameTime? frameTime;
     private static bool refreshLayers;
 
@@ -207,6 +236,7 @@ public static partial class TargetChunkManager
     private static void ApplyHooks()
     {
         On_Main.DoDraw += DoDraw_RestoreState;
+        On_Main.DrawCapture += DrawCapture_UseWorldPass;
         IL_Main.DoDraw += DoDraw_ChunkWorld;
         On_Lighting.LightTiles += LightTiles_OncePerView;
 
@@ -299,23 +329,23 @@ public static partial class TargetChunkManager
 
     private static void BeginWorld()
     {
-        if (Main.gameMenu || Main.mapFullscreen || Main.onlyDrawFancyUI)
+        if (capture is null && (Main.gameMenu || Main.mapFullscreen || Main.onlyDrawFancyUI))
         {
             return;
         }
 
         var zoom = Main.GameViewMatrix.RenderZoom;
-        if (FitsInLayers(zoom))
+        if (capture is null && FitsInLayers(zoom))
         {
             return;
         }
 
-        var extent = new Point(
+        var extent = capture?.Size ?? new Point(
             (int)float.Ceiling(Main.screenWidth / zoom.X),
             (int)float.Ceiling(Main.screenHeight / zoom.Y)
         );
         var size = Main.ScreenSize;
-        pass = new WorldPass(size, new ChunkGrid(extent, size));
+        pass = new WorldPass(capture, size, new ChunkGrid(extent, size));
         pass.Begin();
     }
 
@@ -332,7 +362,7 @@ public static partial class TargetChunkManager
             return true;
         }
 
-        var drawMap = pass.ShowMap;
+        var drawMap = capture is null && pass.ShowMap;
         {
             pass.Dispose();
             pass = null;

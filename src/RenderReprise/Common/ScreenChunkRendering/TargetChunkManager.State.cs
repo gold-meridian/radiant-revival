@@ -35,7 +35,7 @@ partial class TargetChunkManager
     {
         orig();
 
-        if (pass is null)
+        if (pass is null || capture is not null)
         {
             return;
         }
@@ -50,7 +50,7 @@ partial class TargetChunkManager
 
     private static void FindWaterfalls_UseWholeView(On_WaterfallManager.orig_FindWaterfalls orig, WaterfallManager self, bool forced)
     {
-        if (!NeedsChunks())
+        if (capture is null && !NeedsChunks())
         {
             orig(self, forced);
             return;
@@ -60,8 +60,8 @@ partial class TargetChunkManager
         var size = Main.ScreenSize;
         try
         {
-            var extent = Main.Camera.ScaledSize.ToPoint();
-            Main.screenPosition = Main.Camera.ScaledPosition;
+            var extent = capture?.Size ?? Main.Camera.ScaledSize.ToPoint();
+            Main.screenPosition = capture?.Origin ?? Main.Camera.ScaledPosition;
             Main.screenWidth = extent.X;
             Main.screenHeight = extent.Y;
             orig(self, forced);
@@ -76,6 +76,11 @@ partial class TargetChunkManager
 
     private static void RenderBackground_AnchorParallax(On_Main.orig_RenderBackground orig, Main self)
     {
+        if (capture is { Settings.CaptureBackground: false })
+        {
+            return;
+        }
+
         if (pass is null)
         {
             orig(self);
