@@ -1,6 +1,7 @@
 ﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using RadiantRevival.Core;
+using RenderReprise.Common;
 using Terraria;
 using Terraria.Graphics.Effects;
 using Terraria.ModLoader;
@@ -60,7 +61,7 @@ public static class RainReflections
         Color color
     )
     {
-        if (!Rain.Active)
+        if (!TargetChunkManager.DrawEntities || !Rain.Active)
         {
             return false;
         }
@@ -149,7 +150,10 @@ public static class RainReflections
         }
         sb.End();
 
-        priorScreenPosition = Main.screenPosition;
+        if (TargetChunkManager.CanAdvanceAnimations)
+        {
+            priorScreenPosition = Main.screenPosition;
+        }
 
         return true;
     }

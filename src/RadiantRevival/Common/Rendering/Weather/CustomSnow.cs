@@ -1,6 +1,7 @@
 ﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using RadiantRevival.Core;
+using RenderReprise.Common;
 using System;
 using System.Runtime.InteropServices;
 using Terraria;
@@ -397,7 +398,7 @@ public static class CustomSnow
 
     private static void Render(bool foreground)
     {
-        if (activeSnowflakeCount <= 0)
+        if (!TargetChunkManager.DrawEntities || activeSnowflakeCount <= 0)
             return;
 
         var skyOpacity = 0f;
@@ -445,7 +446,7 @@ public static class CustomSnow
 
     private static void RenderBackground(On_Main.orig_DoDraw_WallsTilesNPCs orig, Main self)
     {
-        if (activeSnowflakeCount <= 0)
+        if (!TargetChunkManager.DrawEntities || activeSnowflakeCount <= 0)
         {
             orig(self);
             return;

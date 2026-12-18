@@ -2,6 +2,7 @@
 using Microsoft.Xna.Framework.Graphics;
 using MonoMod.Cil;
 using RadiantRevival.Core;
+using RenderReprise.Common;
 using System;
 using Terraria;
 using Terraria.GameContent;
@@ -204,7 +205,7 @@ public static class Rain
     {
         orig(self);
 
-        if (activeParticles <= 0)
+        if (!TargetChunkManager.DrawEntities || activeParticles <= 0)
         {
             return;
         }
@@ -319,7 +320,7 @@ public static class Rain
 
     private static void DrawRain_Update(On_Main.orig_DrawRain orig, Main self)
     {
-        if (!FocusHelper.AllowRain)
+        if (!TargetChunkManager.CanAdvanceAnimations || !FocusHelper.AllowRain)
         {
             return;
         }
@@ -625,8 +626,12 @@ public static class Rain
         c.EmitDelegate(
             static () =>
             {
-                var sb = Main.spriteBatch;
+                if (!TargetChunkManager.DrawEntities)
+                {
+                    return;
+                }
 
+                var sb = Main.spriteBatch;
                 using (sb.Scope())
                 {
                     var backgroundShader = Data.Instance.BackgroundShader;
@@ -666,7 +671,7 @@ public static class Rain
         Color color
     )
     {
-        if (activeParticles <= 0)
+        if (!TargetChunkManager.DrawEntities || activeParticles <= 0)
         {
             return false;
         }
