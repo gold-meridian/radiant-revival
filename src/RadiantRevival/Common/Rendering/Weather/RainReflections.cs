@@ -61,7 +61,7 @@ public static class RainReflections
         Color color
     )
     {
-        if (!TargetChunkManager.DrawEntities || !Rain.Active)
+        if (!ChunkedWorldRenderer.ShouldDrawEntities || !Rain.Active)
         {
             return false;
         }
@@ -148,7 +148,7 @@ public static class RainReflections
         }
         sb.End();
 
-        if (TargetChunkManager.CanAdvanceAnimations)
+        if (ChunkedWorldRenderer.CanAdvanceAnimations)
         {
             priorScreenPosition = Main.screenPosition;
         }

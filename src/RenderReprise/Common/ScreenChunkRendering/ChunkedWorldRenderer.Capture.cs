@@ -2,10 +2,10 @@
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using MonoMod.Cil;
 using Terraria;
 using Terraria.DataStructures;
 using Terraria.GameContent;
-using Terraria.GameContent.Events;
 using Terraria.GameContent.Shaders;
 using Terraria.GameInput;
 using Terraria.Graphics;
@@ -16,9 +16,12 @@ using Terraria.Graphics.Shaders;
 
 namespace RenderReprise.Common;
 
-partial class TargetChunkManager
+partial class ChunkedWorldRenderer
 {
-    private sealed class CameraCapture(Rectangle area, CaptureSettings settings, RenderTarget2D output) : IDisposable
+    /// <summary>
+    ///     The camera mode capture state for the render.
+    /// </summary>
+    private sealed partial class CameraCapture(Rectangle area, CaptureSettings settings, RenderTarget2D output) : IDisposable
     {
         public CaptureSettings Settings => settings;
 
@@ -30,9 +33,7 @@ partial class TargetChunkManager
 
         public Point Size => new(area.Width * 16, area.Height * 16);
 
-        // I could cry, but I don't think there's a better way of doing this,
-        // though maybe having a system to register stuff-to-cache is better
-        // long term for mod compatibility?
+        // TODO: Let mods add to this/make an API.
         private readonly Vector2 screenPosition = Main.screenPosition;
         private readonly Point screenSize = Main.ScreenSize;
         private readonly SpriteViewMatrix gameViewMatrix = Main.GameViewMatrix;
@@ -59,46 +60,18 @@ partial class TargetChunkManager
         private readonly int instantBgTransitionCounter = Main.instantBGTransitionCounter;
         private readonly Color colorOfTheSkies = Main.ColorOfTheSkies;
         private readonly Color tileColor = Main.tileColor;
-        private readonly float atmo = Main.atmo;
+        private readonly float atmosphere = Main.atmo;
         private readonly WaterfallManager waterfallManager = Main.instance.waterfallManager;
-        private readonly bool hasInteractableObjectThatIsNotATile = Main.HasInteractableObjectThatIsNotATile;
+        private readonly bool hadInteractableObject = Main.HasInteractableObjectThatIsNotATile;
         private readonly float globalBrightness = Lighting.GlobalBrightness;
 
         private bool drawRipples;
-        private Vector2 backgroundScale;
-        private Vector2 backgroundOrigin;
-        private RenderTargetLease? skyTarget;
-        private RenderTargetLease? screenTarget;
-        private Vector2 celestialBodyPos;
 
         public void Setup()
         {
             drawRipples = waterShaderData.DrawRipples;
 
-            // TODO: New engine hooks?
-            if (activeEngine is LightingEngine engine)
-            {
-                Lighting._activeEngine = new LightingEngine
-                {
-                    _perFrameLights = [.. engine._perFrameLights],
-                    _oldPerFrameLights = [.. engine._oldPerFrameLights],
-                    _perFrameLightSwapUpdateCount = engine._perFrameLightSwapUpdateCount,
-                };
-            }
-            else if (activeEngine is LegacyLighting legacy)
-            {
-                var copy = new LegacyLighting(Main.Camera)
-                {
-                    Mode = legacy.Mode,
-                    _tempLights = new Dictionary<Point16, LegacyLighting.ColorTriplet>(legacy._tempLights),
-                };
-                {
-                    copy.Rebuild();
-                }
-                Lighting._activeEngine = copy;
-                Main.renderCount = 99;
-            }
-
+            PrepareCaptureLighting();
             waterShaderData.DrawRipples = settings.CameraSpaceEffects;
             ScreenShaderData.MultiChunkCapture = area != settings.Area || Size.X > screenSize.X || Size.Y > screenSize.Y;
             Main.ForegroundSunlightEffects = settings.CameraSpaceEffects;
@@ -119,8 +92,6 @@ partial class TargetChunkManager
             Main.liquidAlpha[Main.waterStyle] = 1f;
             Main.renderNow = false;
 
-            // TODO: probably can use RtScope here but we know we want to draw
-            //       to the backbuffer so w/e
             output.RenderTargetUsage = RenderTargetUsage.PreserveContents;
             Graphics.Device.Clear(Color.Transparent);
             Graphics.Device.SetRenderTarget(null);
@@ -145,83 +116,34 @@ partial class TargetChunkManager
             }
         }
 
-        public void PrepareSky(out Color sunColor, out Color moonColor, out float mushroomBiomeInfluence)
+        private void PrepareCaptureLighting()
         {
-            var biome = settings.Biome;
-            {
-                mushroomBiomeInfluence = biome.TileColor == CaptureBiome.TileColorStyle.Mushroom ? 1f : 0f;
-            }
+            // Need to reinitialize the lighting engine because snapshots can
+            // occur off-screen and lighting needs to be recalculated.
+            // TODO: Turn into an extended engine hook (or investigate using
+            //       Lighting.Initialize again).
 
-            Main.SetBackColor(
-                new Main.InfoToSetBackColor
+            if (activeEngine is LightingEngine engine)
+            {
+                Lighting._activeEngine = new LightingEngine
                 {
-                    CorruptionBiomeInfluence = biome.TileColor == CaptureBiome.TileColorStyle.Corrupt ? 1f : 0f,
-                    CrimsonBiomeInfluence = biome.TileColor == CaptureBiome.TileColorStyle.Crimson ? 1f : 0f,
-                    JungleBiomeInfluence = biome.TileColor == CaptureBiome.TileColorStyle.Jungle ? 1f : 0f,
-                    MushroomBiomeInfluence = mushroomBiomeInfluence,
-                    GraveyardInfluence = Main.GraveyardVisualIntensity,
-                    BloodMoonActive = biome.WaterStyle == CaptureBiome.Sets.WaterStyles.BloodMoon,
-                    LanternNightActive = LanternNight.LanternsUp,
-                },
-                out sunColor,
-                out moonColor
-            );
-
-            Main.ApplyColorOfTheSkiesToTiles();
-            Main.UpdateAtmosphereTransparencyToSkyColor(settings.CameraSpaceEffects ? screenPosition.Y + screenSize.Y / 2f : settings.Area.Center.Y * 16f);
-        }
-
-        public void SaveBackground()
-        {
-            if (!settings.CaptureBackground)
-            {
-                return;
+                    _perFrameLights = [.. engine._perFrameLights],
+                    _oldPerFrameLights = [.. engine._oldPerFrameLights],
+                    _perFrameLightSwapUpdateCount = engine._perFrameLightSwapUpdateCount,
+                };
             }
-
-            skyTarget = RenderTargetPool.Shared.Rent(Graphics.Device, screenSize.X, screenSize.Y);
-            screenTarget = RenderTargetPool.Shared.Rent(Graphics.Device, screenSize.X, screenSize.Y);
+            else if (activeEngine is LegacyLighting legacy)
             {
-                DrawLayer(Main.skyTarget, skyTarget.Target, Vector2.Zero, Vector2.One);
-                DrawLayer(Main.screenTarget, screenTarget.Target, Vector2.Zero, Vector2.One);
-            }
-
-            celestialBodyPos = Main.LastCelestialBodyPosition;
-            Graphics.Device.SetRenderTarget(null);
-        }
-
-        private static void DrawLayer(Texture2D texture, RenderTarget2D target, Vector2 position, Vector2 scale)
-        {
-            Graphics.Device.SetRenderTarget(target);
-            Graphics.Device.Clear(Color.Transparent);
-
-            var sb = Main.spriteBatch;
-            sb.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone);
-            {
-                sb.Draw(texture, position, null, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
-            }
-            sb.End();
-        }
-
-        public void BeginChunk(Point offset)
-        {
-            var chunkSize = screenSize.ToVector2();
-            var chunkOffset = backgroundOrigin - Origin - offset.ToVector2();
-            {
-                Main.LastCelestialBodyPosition = (celestialBodyPos * chunkSize * backgroundScale + chunkOffset) / Main.ScreenSize.ToVector2();
-            }
-
-            if (skyTarget is not null && screenTarget is not null)
-            {
-                DrawLayer(skyTarget.Target, Main.skyTarget, chunkOffset, backgroundScale);
-                Filters.Scene.BeginCapture(Main.screenTarget);
-                DrawLayer(screenTarget.Target, Main.screenTarget, chunkOffset, backgroundScale);
-            }
-            else
-            {
-                Graphics.Device.SetRenderTarget(Main.skyTarget);
-                Graphics.Device.Clear(Color.Transparent);
-
-                Filters.Scene.BeginCapture(Main.screenTarget);
+                var copy = new LegacyLighting(Main.Camera)
+                {
+                    Mode = legacy.Mode,
+                    _tempLights = new Dictionary<Point16, LegacyLighting.ColorTriplet>(legacy._tempLights),
+                };
+                {
+                    copy.Rebuild();
+                }
+                Lighting._activeEngine = copy;
+                Main.renderCount = 99;
             }
         }
 
@@ -284,17 +206,17 @@ partial class TargetChunkManager
             Main.renderCount = renderCount;
             Main.renderNow = renderNow;
             Main.instance.waterfallManager = waterfallManager;
-            Main.HasInteractableObjectThatIsNotATile = hasInteractableObjectThatIsNotATile;
+            Main.HasInteractableObjectThatIsNotATile = hadInteractableObject;
             Main.bgDelay = bgDelay;
             Main.instantBGTransitionCounter = instantBgTransitionCounter;
             Main.ColorOfTheSkies = colorOfTheSkies;
             Main.tileColor = tileColor;
-            Main.atmo = atmo;
+            Main.atmo = atmosphere;
             Lighting._activeEngine = activeEngine;
             Lighting.GlobalBrightness = globalBrightness;
 
-            // Immediately invalidate because literally nothing is reusable and
-            // regular rendering resumes immediately after DrawTick.
+            // DrawTick immediately returns to real gameplay endering with the
+            // camera's layer contents so we need to invaliate them.
             InvalidateLayers();
 
             ScreenShaderData.MultiChunkCapture = multiChunkCapture;
@@ -303,9 +225,44 @@ partial class TargetChunkManager
         }
     }
 
-    private static void DrawCapture_UseWorldPass(On_Main.orig_DrawCapture orig, Main self, Rectangle area, CaptureSettings settings, object camera)
+    private static void ApplyCaptureHooks()
     {
-        using var state = new CameraCapture(area, settings, ((CaptureCamera)camera)._frameBuffer);
+        IL_Main.DrawCapture += DrawCapture_UseWorldPass;
+        IL_Main.DoDraw_WallsTilesNPCs += DoDraw_WallsTilesNPCs_RespectCaptureSettings;
+
+        On_Main.DrawBackgroundBlackFill += (orig, self) =>
+        {
+            if (capture is not { Settings.CaptureBackground: false })
+            {
+                orig(self);
+            }
+        };
+
+        On_Main.CalculateWaterStyle += (orig, ignoreFountains) => capture?.Settings.Biome.WaterStyle ?? orig(ignoreFountains);
+        On_Main.GetPreferredBGStyleForPlayer += orig => capture?.Settings.Biome.BackgroundIndex ?? orig();
+    }
+
+    // Hijack through an IL edit so detours still run since those should be fine
+    // I think(?)
+    private static void DrawCapture_UseWorldPass(ILContext il)
+    {
+        var c = new ILCursor(il);
+        
+        var vanilla = c.DefineLabel();
+        c.EmitStaticDelegateUnsafe(static () => capture is null && pass is null);
+        c.EmitBrfalse(vanilla);
+        c.EmitLdarg0();
+        c.EmitLdarg1();
+        c.EmitLdarg2();
+        c.EmitLdarg3();
+        c.EmitDelegate(DrawCameraView);
+        c.EmitRet();
+        c.MarkLabel(vanilla);
+    }
+
+    private static void DrawCameraView(Main self, Rectangle area, CaptureSettings settings, CaptureCamera camera)
+    {
+        using var state = new CameraCapture(area, settings, camera._frameBuffer);
         capture = state;
         try
         {

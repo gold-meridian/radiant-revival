@@ -55,7 +55,7 @@ partial class LightingEngine
     ///     <br />
     ///     This is to help with rendering of partially-offscreen entities.
     /// </summary>
-    public static int BufferOffscreenTileRange => 1 + TargetChunkManager.ExtraViewPadding / 16;
+    public static int BufferOffscreenTileRange => 1 + ChunkedWorldRenderer.MaxViewPadding / 16;
 
     /// <summary>
     ///     The light map buffer in tile-space.  This is the canonical buffer,

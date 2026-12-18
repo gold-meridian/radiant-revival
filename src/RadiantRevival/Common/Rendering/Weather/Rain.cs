@@ -137,14 +137,13 @@ public static class Rain
         }
     }
 
-    public static Texture2D Tiles => tiles ?? Main.tileTarget.Texture;
+    public static Texture2D Tiles => CompositeTiles ?? Main.tileTarget.Texture;
 
-    public static Vector2 TileOffset => tiles is null ? Main.tileTarget.Position - Main.screenPosition : new Vector2(-Main.offScreenRange);
+    public static Vector2 TileOffset => CompositeTiles is null ? Main.tileTarget.Position - Main.screenPosition : new Vector2(-Main.offScreenRange);
 
-    public static float DrawZoom => tiles is null ? 1f / Main.GameZoomTarget : 1f;
+    public static float DrawZoom => CompositeTiles is null ? 1f / Main.GameZoomTarget : 1f;
 
-    private static RenderTarget2D? tiles;
-    private static RenderTarget2D? water;
+    private static RenderTarget2D? CompositeTiles => ChunkedWorldRenderer.GetCompositeLayer(Main.tileTarget);
 
     [OnLoad]
     private static void Load()
@@ -213,25 +212,22 @@ public static class Rain
 
     private static void RenderToTargets_CollectWeatherLayers(On_Main.orig_RenderToTargets orig, Main self)
     {
-        tiles = null;
-        water = null;
-
         orig(self);
 
-        if (!TargetChunkManager.IsChunkedGameplay || (!Active && activeParticles <= 0))
+        if (!ChunkedWorldRenderer.IsChunkedGameplay || (!Active && activeParticles <= 0))
         {
             return;
         }
 
-        tiles = TargetChunkManager.CompositeLayer(Main.tileTarget);
-        water = TargetChunkManager.CompositeLayer(Main.waterTarget);
+        _ = ChunkedWorldRenderer.CompositeLayer(Main.tileTarget);
+        _ = ChunkedWorldRenderer.CompositeLayer(Main.waterTarget);
     }
 
     private static void RenderTiles_MaskTarget(On_Main.orig_RenderTiles orig, Main self)
     {
         orig(self);
 
-        if (TargetChunkManager.IsChunkedGameplay || !TargetChunkManager.DrawEntities || activeParticles <= 0)
+        if (ChunkedWorldRenderer.IsChunkedGameplay || !ChunkedWorldRenderer.ShouldDrawEntities || activeParticles <= 0)
         {
             return;
         }
@@ -349,7 +345,7 @@ public static class Rain
 
     private static void DrawRain_Update(On_Main.orig_DrawRain orig, Main self)
     {
-        if (!TargetChunkManager.CanAdvanceAnimations || !FocusHelper.AllowRain)
+        if (!ChunkedWorldRenderer.CanAdvanceAnimations || !FocusHelper.AllowRain)
         {
             return;
         }
@@ -660,7 +656,7 @@ public static class Rain
         c.EmitDelegate(
             static () =>
             {
-                if (!TargetChunkManager.DrawEntities)
+                if (!ChunkedWorldRenderer.ShouldDrawEntities)
                 {
                     return;
                 }
@@ -705,11 +701,13 @@ public static class Rain
         Color color
     )
     {
-        if (Main.gameMenu || !TargetChunkManager.DrawEntities || activeParticles <= 0)
+        if (Main.gameMenu || !ChunkedWorldRenderer.ShouldDrawEntities || activeParticles <= 0)
         {
             return false;
         }
 
+        var tiles = CompositeTiles;
+        var water = ChunkedWorldRenderer.GetCompositeLayer(Main.waterTarget);
         if (tiles is not null && water is not null)
         {
             DrawMask(tiles, Vector2.Zero, water, Vector2.Zero);
