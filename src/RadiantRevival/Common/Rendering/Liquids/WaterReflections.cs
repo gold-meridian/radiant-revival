@@ -86,7 +86,6 @@ public static class WaterReflections
     {
         var windSpeedTaper = float.Lerp(0.16f, 1f, UndergroundTaper);
         SurfaceTurbulenceTimer -= Main.windSpeedCurrent * Settings.SurfaceWindTurbulenceSpeed * windSpeedTaper;
-        Settings = CreateDefaultSettings();
     }
 
     private static WaterReflectionsSettings CreateDefaultSettings()
