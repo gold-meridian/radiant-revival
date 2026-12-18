@@ -54,7 +54,7 @@ float CalculateLineY(float2 uv)
 
 float CalculateParallax(float depth)
 {
-    return smoothstep(0.4, 0, depth) * 0.76;
+    return smoothstep(0.4, 0.1, depth) * 0.8;
 }
 
 float2 CalculateParallaxedReflectionUv(float2 uv)
