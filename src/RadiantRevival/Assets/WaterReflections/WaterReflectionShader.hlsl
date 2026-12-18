@@ -67,7 +67,7 @@ float2 CalculateParallaxedReflectionUv(float2 uv)
     float2 baseOrigin = float2(0.5, CalculateLineY(uv));
     float2 result = CalculateReflectedUv(uv, baseOrigin);
     
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 1; i++)
     {
         float depth = tex2D(intimidatingDepthBuffer, result).x;
         float parallax = CalculateParallax(depth);
@@ -177,7 +177,7 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     // are influenced less, but nighttime scenes get
     // more pronounced lighting, making things like stars
     // more obvious in the reflection.
-    reflectedColor *= 1 + pow(max(0, brightnessDifference / (0.25 + baseBrightness)), 2.7) * reflectionLightSharpnessFactor;
+    reflectedColor *= 1 + pow(max(0, brightnessDifference / (0.25 + baseBrightness * 3)), 2.7) * reflectionLightSharpnessFactor;
     
     float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor);
     result = lerp(result, ApplyPostProcessing(result, shimmer), maskOpacity > 0);
