@@ -57,6 +57,12 @@ public static class WaterReflections
         set;
     } = CreateDefaultSettings();
 
+    /// <summary>
+    ///     How much the effects of wind should taper due
+    ///     to the camera being underground.
+    /// </summary>
+    public static float UndergroundTaper => Utils.GetLerpValue(60f, 0f, Main.screenPosition.Y / 16f - (float)Main.worldSurface, true);
+
     [OnLoad]
     internal static void Load()
     {
@@ -67,7 +73,8 @@ public static class WaterReflections
     [ModSystemHooks.PostUpdateNPCs]
     internal static void Update()
     {
-        SurfaceTurbulenceTimer += float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceSpeed;
+        var windSpeedTaper = float.Lerp(0.16f, 1f, UndergroundTaper);
+        SurfaceTurbulenceTimer += float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceSpeed * windSpeedTaper;
     }
 
     private static WaterReflectionsSettings CreateDefaultSettings()
@@ -164,7 +171,7 @@ public static class WaterReflections
         return a;
     }
 
-    [ScreenFilter(EffectPriority.Low)]
+    [ScreenFilter(EffectPriority.VeryLow)]
     internal static bool ApplyShader(SpriteBatch sb, GraphicsDevice device, RenderTarget2D screen, RenderTarget2D screenSwap, Color color)
     {
         using var waterMask = ScreenspaceTargetProvider.Shared.Create(device);
@@ -193,7 +200,8 @@ public static class WaterReflections
             shader.Parameters.horizonLineY = 0.5f + 0.028f / Main.GameViewMatrix.Zoom.Y;
             shader.Parameters.perspectiveWarpIntensity = float.Clamp(Settings.PerspectiveWarpIntensity, 0f, 1f);
             shader.Parameters.maxReflectionIntensity = float.Clamp(Settings.MaxReflectionIntensity, 0f, 1f);
-            shader.Parameters.surfaceTurbulence = float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceIntensity;
+            shader.Parameters.surfaceTurbulence = float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceIntensity * UndergroundTaper;
+
             shader.Parameters.surfaceTurbulenceTime = SurfaceTurbulenceTimer;
             shader.Parameters.reflectionVerticalScrunchingFactor = Settings.ReflectionVerticalScrunchingFactor;
             shader.Parameters.reflectionLightSharpnessFactor = Settings.ReflectionLightSharpnessFactor;
