@@ -432,7 +432,7 @@ public static class CustomSnow
             Texture = Data.Instance.SnowflakePositionTarget.Target,
             Sampler = SamplerState.LinearClamp
         };
-        shader.Parameters.reflectivityInterpolant = skyOpacity * 4f;
+        shader.Parameters.reflectivityInterpolant = skyOpacity * 0.74f;
         shader.Parameters.renderOnlyForeground = foreground;
         shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
         shader.Apply();
