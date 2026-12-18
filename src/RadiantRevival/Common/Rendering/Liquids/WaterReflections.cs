@@ -68,6 +68,17 @@ public static class WaterReflections
     {
         Filters.Scene["WaterDistortion"]._priority = EffectPriority.VeryLow;
         MonoModHooks.Modify(typeof(WaterStylesLoader).GetMethod(nameof(WaterStylesLoader.LightColorMultiplier)), ModifyLiquidLightDecayWrapper);
+        On_Main.DrawSurfaceBG_GetLayerYOffset += (orig, self, bgTextureIndex) =>
+        {
+            var verticalOffset = orig(self, bgTextureIndex);
+
+            // Shove the ocean backgrounds down a bit to
+            // make the horizon look nicer with the reflections.
+            if (bgTextureIndex == Main.oceanBG)
+                verticalOffset += 150;
+
+            return verticalOffset;
+        };
     }
 
     [ModSystemHooks.PostUpdateNPCs]
