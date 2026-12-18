@@ -16,51 +16,6 @@ namespace RadiantRevival.Common;
 // TODO: Config, Retro Lighting, DrawCapture, Main Menu
 public static class Rain
 {
-    private record struct Droplet(Vector2 Position, Vector2 EndPosition, Vector2 Velocity, Color Color, float Scale, float Lifetime)
-    {
-        public bool Update()
-        {
-            Position += Velocity;
-
-            Lifetime += lifetime_increment;
-
-            return Lifetime <= 1f;
-        }
-    }
-
-    private record struct Splash(Vector2 Position, Vector2 Velocity, Color Color, float Lifetime)
-    {
-        public bool Update()
-        {
-            const float gravity = 1f;
-
-            Position += Velocity;
-            Velocity += new Vector2(0, gravity);
-
-            Lifetime += lifetime_increment;
-
-            return Lifetime <= 1f && !(Collision.SolidCollision(Position, 1, 1) && Velocity.Y >= 0);
-        }
-    }
-
-    private const int bits_per_chunk = sizeof(ulong) * 8;
-
-    private const float lifetime_increment = 0.03f;
-
-    private const int max_droplets = 1024;
-    private const int max_splashes = 512;
-
-    private static readonly Droplet[] rain = new Droplet[max_droplets];
-    private static readonly ulong[] rain_mask = new ulong[(int)Math.Ceiling((double)max_droplets / bits_per_chunk)];
-
-    private static readonly Droplet[] background_rain = new Droplet[max_droplets];
-    private static readonly ulong[] background_rain_mask = new ulong[(int)Math.Ceiling((double)max_droplets / bits_per_chunk)];
-
-    private static readonly Splash[] splashes = new Splash[max_splashes];
-    private static readonly ulong[] splashes_mask = new ulong[(int)Math.Ceiling((double)max_splashes / bits_per_chunk)];
-
-    private static int activeParticles;
-
     private sealed class Data : IStatic<Data>
     {
         public required WrapperShaderData<Assets.Weather.Rain.TileMaskBlur.Parameters> DirectionalBlurShader { get; init; }
@@ -108,6 +63,51 @@ public static class Rain
         }
     }
 
+    private record struct Droplet(Vector2 Position, Vector2 EndPosition, Vector2 Velocity, Color Color, float Scale, float Lifetime)
+    {
+        public bool Update()
+        {
+            Position += Velocity;
+
+            Lifetime += lifetime_increment;
+
+            return Lifetime <= 1f;
+        }
+    }
+
+    private record struct Splash(Vector2 Position, Vector2 Velocity, Color Color, float Lifetime)
+    {
+        public bool Update()
+        {
+            const float gravity = 1f;
+
+            Position += Velocity;
+            Velocity += new Vector2(0, gravity);
+
+            Lifetime += lifetime_increment;
+
+            return Lifetime <= 1f && !(Collision.SolidCollision(Position, 1, 1) && Velocity.Y >= 0);
+        }
+    }
+
+    private const int bits_per_chunk = sizeof(ulong) * 8;
+
+    private const float lifetime_increment = 0.03f;
+
+    private const int max_droplets = 1024;
+    private const int max_splashes = 512;
+
+    private static readonly Droplet[] rain = new Droplet[max_droplets];
+    private static readonly ulong[] rain_mask = new ulong[(int)Math.Ceiling((double)max_droplets / bits_per_chunk)];
+
+    private static readonly Droplet[] background_rain = new Droplet[max_droplets];
+    private static readonly ulong[] background_rain_mask = new ulong[(int)Math.Ceiling((double)max_droplets / bits_per_chunk)];
+
+    private static readonly Splash[] splashes = new Splash[max_splashes];
+    private static readonly ulong[] splashes_mask = new ulong[(int)Math.Ceiling((double)max_splashes / bits_per_chunk)];
+
+    private static int activeParticles;
+
     private static Color[] rainColors = [];
 
     private static RenderTargetLease RainTarget => Data.Instance.RainTarget;
@@ -137,6 +137,15 @@ public static class Rain
         }
     }
 
+    public static Texture2D Tiles => tiles ?? Main.tileTarget.Texture;
+
+    public static Vector2 TileOffset => tiles is null ? Main.tileTarget.Position - Main.screenPosition : new Vector2(-Main.offScreenRange);
+
+    public static float DrawZoom => tiles is null ? 1f / Main.GameZoomTarget : 1f;
+
+    private static RenderTarget2D? tiles;
+    private static RenderTarget2D? water;
+
     [OnLoad]
     private static void Load()
     {
@@ -144,6 +153,7 @@ public static class Rain
         On_Main.DrawRain += DrawRain_Update;
 
         On_Main.RenderTiles += RenderTiles_MaskTarget;
+        On_Main.RenderToTargets += RenderToTargets_CollectWeatherLayers;
 
         IL_Main.DoDraw += DoDraw_DrawBackgroundRain;
     }
@@ -201,15 +211,36 @@ public static class Rain
         ).GetAwaiter().GetResult();
     }
 
-    private static void RenderTiles_MaskTarget(On_Main.orig_RenderTiles orig, Main self)
+    private static void RenderToTargets_CollectWeatherLayers(On_Main.orig_RenderToTargets orig, Main self)
     {
+        tiles = null;
+        water = null;
+
         orig(self);
 
-        if (!TargetChunkManager.DrawEntities || activeParticles <= 0)
+        if (!TargetChunkManager.IsChunkedGameplay || (!Active && activeParticles <= 0))
         {
             return;
         }
 
+        tiles = TargetChunkManager.CompositeLayer(Main.tileTarget);
+        water = TargetChunkManager.CompositeLayer(Main.waterTarget);
+    }
+
+    private static void RenderTiles_MaskTarget(On_Main.orig_RenderTiles orig, Main self)
+    {
+        orig(self);
+
+        if (TargetChunkManager.IsChunkedGameplay || !TargetChunkManager.DrawEntities || activeParticles <= 0)
+        {
+            return;
+        }
+
+        DrawMask(Main.tileTarget.Texture, Main.tileTarget.Position, Main.waterTarget.Texture, Main.waterTarget.Position);
+    }
+
+    private static void DrawMask(Texture2D tileTexture, Vector2 tilePos, Texture2D waterTexture, Vector2 waterPos)
+    {
         var blurShader = Data.Instance.DirectionalBlurShader;
 
         var sb = Main.spriteBatch;
@@ -223,32 +254,30 @@ public static class Rain
         {
             sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend);
             {
-                var tilePos = Main.tileTarget.Position;
                 var tileOffset = new Vector2(
                     IsIntegerOdd(tilePos.X) ? -0.5f : 0,
                     IsIntegerOdd(tilePos.Y) ? -0.5f : 0
                 );
 
-                var waterPos = Main.waterTarget.Position;
                 var waterOffset = new Vector2(
                     IsIntegerOdd(waterPos.X) ? -0.5f : 0,
                     IsIntegerOdd(waterPos.Y) ? -0.5f : 0
                 );
                 waterOffset += (waterPos - tilePos) * 0.5f;
 
-                var stepCount = Math.Min(Main.tileTarget.Texture.Width / (direction.X + float.Epsilon), Main.tileTarget.Texture.Height / direction.Y);
+                var stepCount = Math.Min(tileTexture.Width / (direction.X + float.Epsilon), tileTexture.Height / direction.Y);
                 stepCount = Math.Abs(stepCount);
 
                 for (var i = 0; i <= stepCount; i++)
                 {
                     var tilePosition = tileOffset + (direction * i);
-                    sb.Draw(Main.tileTarget.Texture, tilePosition, null, Color.White, 0, Vector2.Zero, 0.5f, SpriteEffects.None, 0f);
+                    sb.Draw(tileTexture, tilePosition, null, Color.White, 0, Vector2.Zero, 0.5f, SpriteEffects.None, 0f);
                 }
 
                 for (var i = 0; i <= stepCount; i++)
                 {
                     var waterPosition = waterOffset + (direction * i);
-                    sb.Draw(Main.waterTarget.Texture, waterPosition, null, Color.White, 0, Vector2.Zero, 0.5f, SpriteEffects.None, 0f);
+                    sb.Draw(waterTexture, waterPosition, null, Color.White, 0, Vector2.Zero, 0.5f, SpriteEffects.None, 0f);
                 }
             }
             sb.End();
@@ -481,7 +510,7 @@ public static class Rain
             return;
         }
 
-        var length = RayCast(Main.screenHeight * 1.5f);
+        var length = RayCast(Math.Max(Main.Camera.ScaledSize.Y, Main.screenHeight) * 1.5f);
 
         var velocity = direction * MathHelper.Lerp(min_velocity, max_velocity, intensity);
 
@@ -508,6 +537,11 @@ public static class Rain
             for (var i = 0; i < maxDistance / step.Length(); i++)
             {
                 var tilePosition = (position + step * i).ToTileCoordinates();
+
+                if (!WorldGen.InWorld(tilePosition.X, tilePosition.Y))
+                {
+                    return step.Length() * i;
+                }
 
                 var tile = Main.tile[tilePosition];
 
@@ -544,7 +578,7 @@ public static class Rain
 
         var position = DropletPosition(top);
 
-        var length = Main.screenHeight * 1.5f;
+        var length = Math.Max(Main.Camera.ScaledSize.Y, Main.screenHeight) * 1.5f;
 
         var velocity = direction * MathHelper.Lerp(min_velocity, max_velocity, intensity);
 
@@ -563,24 +597,24 @@ public static class Rain
         var chunkIndex = index / bits_per_chunk;
         var bitIndex = index % bits_per_chunk;
         background_rain_mask[chunkIndex] ^= 1uL << bitIndex;
-
     }
 
     private static Vector2 DropletPosition(float top)
     {
         var direction = Vector2.Normalize(Terraria.Rain.GetRainFallVelocity()).RotatedByRandom(0.03f);
 
-        var height = Main.screenHeight + top;
+        var size = Vector2.Max(Main.Camera.ScaledSize, Main.ScreenSize.ToVector2());
+        var height = size.Y + top;
 
         var offset = height * direction.X * 2f;
 
         offset += Main.LocalPlayer.velocity.X;
 
-        var position = Main.screenPosition;
-        position.X += Main.screenWidth * 0.5f;
+        var position = Main.Camera.Center;
+        position.Y -= size.Y * 0.5f;
         position.X -= offset * 0.5f;
 
-        var range = Main.screenWidth + Math.Abs(offset);
+        var range = size.X + Math.Abs(offset);
         range *= 0.5f;
 
         position.X += Main.rand.NextFloat(-range, range);
@@ -671,9 +705,15 @@ public static class Rain
         Color color
     )
     {
-        if (!TargetChunkManager.DrawEntities || activeParticles <= 0)
+        if (Main.gameMenu || !TargetChunkManager.DrawEntities || activeParticles <= 0)
         {
             return false;
+        }
+
+        if (tiles is not null && water is not null)
+        {
+            DrawMask(tiles, Vector2.Zero, water, Vector2.Zero);
+            LightingEngine.PopulateBuffers(scaleToView: true);
         }
 
         var distortionShader = Data.Instance.DistortionShader;
@@ -683,7 +723,7 @@ public static class Rain
         device.SetRenderTarget(RainTarget.Target);
         device.Clear(Color.Transparent);
 
-        sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend);
+        sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, null, null, null, null, tiles is null ? Matrix.Identity : Main.GameViewMatrix.ZoomMatrix);
         {
             DrawRain(sb, true);
         }
@@ -694,7 +734,7 @@ public static class Rain
 
         sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend);
         {
-            var tilePos = Main.tileTarget.Position;
+            var tilePos = tiles is null ? Main.tileTarget.Position : Vector2.Zero;
             var tileOffset = new Vector2(
                 IsIntegerOdd(tilePos.X) ? -0.5f : 0,
                 IsIntegerOdd(tilePos.Y) ? -0.5f : 0
@@ -707,16 +747,16 @@ public static class Rain
             distortionShader.Parameters.Intensity = intensity;
 
             distortionShader.Parameters.TilePixelOffset = tileOffset;
-            distortionShader.Parameters.DrawZoom = 1f / Main.GameZoomTarget;
+            distortionShader.Parameters.DrawZoom = DrawZoom;
 
-            distortionShader.Parameters.MaskOffset = Main.tileTarget.Position - screenPosition;
+            distortionShader.Parameters.MaskOffset = TileOffset;
             distortionShader.Parameters.MaskTexture = new HlslSampler2D
             {
                 Sampler = SamplerState.PointClamp,
                 Texture = MaskTarget.Target,
             };
 
-            distortionShader.Parameters.LightOffset = new Vector2(screenPosition.X % 16, screenPosition.Y % 16);
+            distortionShader.Parameters.LightOffset = tiles is null ? new Vector2(screenPosition.X % 16, screenPosition.Y % 16) : Vector2.Zero;
             distortionShader.Parameters.OffscreenTiles = LightingEngine.BufferOffscreenTileRange;
             distortionShader.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
             distortionShader.Parameters.LightMap = new HlslSampler2D
@@ -730,7 +770,6 @@ public static class Rain
                 Sampler = SamplerState.LinearClamp,
                 Texture = RainTarget.Target,
             };
-
 
             distortionShader.Parameters.NoiseTexture = new HlslSampler2D
             {

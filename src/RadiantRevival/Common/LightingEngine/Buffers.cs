@@ -102,7 +102,7 @@ partial class LightingEngine
         };
     }
 
-    private static unsafe void PopulateBuffers()
+    internal static unsafe void PopulateBuffers(bool scaleToView = false)
     {
         var lightingBuffer = TileSpaceBuffer.Target;
 
@@ -112,8 +112,11 @@ partial class LightingEngine
             Array.Resize(ref colorBuffer, bufferSize);
         }
 
-        var startX = (int)(Main.screenPosition.X / 16) - BufferOffscreenTileRange;
-        var startY = (int)(Main.screenPosition.Y / 16) - BufferOffscreenTileRange;
+        var step = scaleToView ? Vector2.One / Main.GameViewMatrix.RenderZoom : Vector2.One;
+        var origin = scaleToView ? Main.Camera.ScaledPosition / 16f + step * 0.5f : Main.screenPosition / 16f;
+        {
+            origin -= step * BufferOffscreenTileRange;
+        }
         if (TryGetCurrentEngine(out var engine))
         {
             var export = engine.GetExport();
@@ -122,11 +125,11 @@ partial class LightingEngine
                 lightingBuffer.Width,
                 x =>
                 {
-                    var tileX = startX + x;
+                    var tileX = (int)(origin.X + x * step.X);
 
                     for (var y = 0; y < lightingBuffer.Height; y++)
                     {
-                        var tileY = startY + y;
+                        var tileY = (int)(origin.Y + y * step.Y);
 
                         var color = export.GetColor(tileX, tileY);
                         colorBuffer[y * lightingBuffer.Width + x] = new Color(color);
@@ -145,11 +148,11 @@ partial class LightingEngine
                     lightingBuffer.Width,
                     x =>
                     {
-                        var tileX = startX + x;
+                        var tileX = (int)(origin.X + x * step.X);
 
                         for (var y = 0; y < lightingBuffer.Height; y++)
                         {
-                            var tileY = startY + y;
+                            var tileY = (int)(origin.Y + y * step.Y);
 
                             colorBuffer[y * lightingBuffer.Width + x] = Lighting.GetColor(tileX, tileY);
                         }

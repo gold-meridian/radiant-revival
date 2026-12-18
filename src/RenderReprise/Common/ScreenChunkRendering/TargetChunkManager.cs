@@ -33,6 +33,8 @@ public static partial class TargetChunkManager
 
         public Vector2 Anchor => camera?.Anchor ?? position;
 
+        public Point Viewport => viewport;
+
         public bool ShowMap => mapStyle == 2;
 
         public bool IsLast => index == grid.Count - 1;
@@ -162,6 +164,26 @@ public static partial class TargetChunkManager
                 Main.screenHeight = viewport.Y;
                 Main.screenPosition = position;
                 Main.GameViewMatrix = view;
+            }
+        }
+
+        public void CompositeLayer(WorldSceneLayerTarget layer, RenderTarget2D target)
+        {
+            var chunk = grid[index];
+            var padding = new Vector2(Main.offScreenRange);
+            var source = chunk.Source;
+            {
+                source.Offset((Main.screenPosition - layer.Position).ToPoint());
+            }
+
+            using (target.Scope(clearColor: index == 0 ? Color.Transparent : null))
+            {
+                var sb = Main.spriteBatch;
+                sb.Begin(SpriteSortMode.Deferred, BlendState.Opaque, PresentationSampler, DepthStencilState.None, RasterizerState.CullNone);
+                {
+                    sb.Draw(layer.Texture, padding + chunk.Destination * zoom, source, Color.White, 0f, Vector2.Zero, zoom, SpriteEffects.None, 0f);
+                }
+                sb.End();
             }
         }
 
@@ -323,6 +345,7 @@ public static partial class TargetChunkManager
         {
             pass?.Dispose();
             pass = null;
+            ReleaseComposites();
             frameTime = previous;
         }
     }

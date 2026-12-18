@@ -72,8 +72,6 @@ public static class RainReflections
 
         var intensity = Rain.Intensity;
 
-        var screenPosition = Main.screenPosition;
-
         var deltaTime = (float)Main.gameTimeCache.ElapsedGameTime.TotalSeconds * 60f;
 
         var fadeSpeed = 0.04f * deltaTime;
@@ -84,7 +82,7 @@ public static class RainReflections
         // Draw tileTarget to a screen target to make the UVs a little nicer for the distance shader
         sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, Matrix.Identity);
         {
-            var tilePosition = Main.tileTarget.Position - screenPosition;
+            var tilePosition = Rain.TileOffset;
 
             var direction = Vector2.Normalize(Terraria.Rain.GetRainFallVelocity());
 
@@ -108,7 +106,7 @@ public static class RainReflections
 
             processorShader.Apply();
 
-            sb.Draw(Main.tileTarget.Texture, tilePosition, Color.White);
+            sb.Draw(Rain.Tiles, tilePosition, Color.White);
         }
         sb.End();
 
@@ -141,7 +139,7 @@ public static class RainReflections
                 Texture = DistanceMap.Target,
             };
 
-            reflectionsShader.Parameters.DrawZoom = 1f / Main.GameZoomTarget;
+            reflectionsShader.Parameters.DrawZoom = Rain.DrawZoom;
             reflectionsShader.Parameters.Intensity = intensity;
 
             reflectionsShader.Apply();
