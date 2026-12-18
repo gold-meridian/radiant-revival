@@ -7,6 +7,7 @@ sampler2D waterMaskSdf : register(s2);
 sampler2D intimidatingDepthBuffer : register(s3);
 sampler2D noiseTexture : register(s4);
 sampler2D waterDistortionTexture : register(s5);
+sampler2D liquidTypeMask : register(s6);
 
 float perspectiveWarpIntensity;
 float horizonLineY;
@@ -15,6 +16,7 @@ float surfaceTurbulenceTime;
 float surfaceTurbulence;
 float reflectionVerticalScrunchingFactor;
 float reflectionLightSharpnessFactor;
+float2 waterSceneOffset;
 float2 zoom;
 float2 screenPosition;
 float2 screenSize;
@@ -110,11 +112,43 @@ float2 CalculateWaterTurbulenceDistortion(float2 uv)
     return offset;
 }
 
+float OverlayBlend(float a, float b)
+{
+    return lerp(a * b * 2, 1 - (1 - a) * (1 - b) * 2, a >= 0.5);
+}
+
+float3 OverlayBlend(float3 a, float3 b)
+{
+    return float3(OverlayBlend(a.r, b.r), OverlayBlend(a.g, b.g), OverlayBlend(a.b, b.b));
+}
+
+float4 ApplyPostProcessing(float4 baseResult, bool shimmer)
+{
+    float4 postProcessedResult = baseResult;
+    
+    if (shimmer)
+    {
+        float3 bright = OverlayBlend(postProcessedResult.rgb, float3(1, 0.93, 1));
+        postProcessedResult.rgb = bright;
+    }
+    
+    return postProcessedResult;
+}
+
 float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) : COLOR0
 {
     float2 offsetUv = uv + CalculateWaterTurbulenceDistortion(uv);
+    float4 baseColor = tex2D(screenTexture, uv);
     
     float maskOpacity = tex2D(waterMask, uv).a;
+    float4 liquidTypeData = tex2D(liquidTypeMask, (uv - 0.5) / zoom + 0.5 - waterSceneOffset / screenSize);
+    
+    bool lava = liquidTypeData.r >= 0.01;
+    bool honey = liquidTypeData.g >= 0.01;
+    bool shimmer = liquidTypeData.b >= 0.01;
+    
+    if (lava || honey)
+        return baseColor;
     
     // Determine the local location of
     // reflections and the corresponding warped UVs to
@@ -136,8 +170,8 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     darkeningFactor = lerp(darkeningFactor, 1, maskOpacity <= 0);
     
     // Combine things together.
-    float4 baseColor = tex2D(screenTexture, uv);
     float4 reflectedColor = tex2D(screenTexture, reflectedUv);
+    
     float baseBrightness = dot(baseColor.rgb, float3(0.3, 0.6, 0.1));
     float reflectionBrightness = dot(reflectedColor.rgb, float3(0.3, 0.6, 0.1));
     float brightnessDifference = reflectionBrightness - baseBrightness;
@@ -151,7 +185,9 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     // more obvious in the reflection.
     reflectedColor *= 1 + pow(max(0, brightnessDifference / (0.25 + baseBrightness)), 2.7) * reflectionLightSharpnessFactor;
     
-    float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor);    
+    float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor);
+    result = lerp(result, ApplyPostProcessing(result, shimmer), maskOpacity > 0);
+        
     return result;
 }
 

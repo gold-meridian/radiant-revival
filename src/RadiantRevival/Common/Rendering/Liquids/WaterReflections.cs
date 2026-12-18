@@ -174,6 +174,9 @@ public static class WaterReflections
     [ScreenFilter(EffectPriority.VeryLow)]
     internal static bool ApplyShader(SpriteBatch sb, GraphicsDevice device, RenderTarget2D screen, RenderTarget2D screenSwap, Color color)
     {
+        if (Main.gameMenu)
+            return false;
+
         using var waterMask = ScreenspaceTargetProvider.Shared.Create(device);
         using (waterMask.Scope(clearColor: Color.Transparent))
         {
@@ -197,7 +200,7 @@ public static class WaterReflections
             shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
             shader.Parameters.screenSize = screen.Size();
             shader.Parameters.screenPosition = Main.screenPosition;
-            shader.Parameters.horizonLineY = 0.5f + 0.028f / Main.GameViewMatrix.Zoom.Y;
+            shader.Parameters.horizonLineY = 0.5f + 0.0281f / Main.GameViewMatrix.Zoom.Y;
             shader.Parameters.perspectiveWarpIntensity = float.Clamp(Settings.PerspectiveWarpIntensity, 0f, 1f);
             shader.Parameters.maxReflectionIntensity = float.Clamp(Settings.MaxReflectionIntensity, 0f, 1f);
             shader.Parameters.surfaceTurbulence = float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceIntensity * UndergroundTaper;
@@ -205,6 +208,7 @@ public static class WaterReflections
             shader.Parameters.surfaceTurbulenceTime = SurfaceTurbulenceTimer;
             shader.Parameters.reflectionVerticalScrunchingFactor = Settings.ReflectionVerticalScrunchingFactor;
             shader.Parameters.reflectionLightSharpnessFactor = Settings.ReflectionLightSharpnessFactor;
+            shader.Parameters.waterSceneOffset = Main.waterTarget.Position - Main.screenPosition + Vector2.One * Main.offScreenRange;
             shader.Parameters.waterMask = new HlslSampler2D
             {
                 Texture = waterMask.Target,
@@ -229,6 +233,11 @@ public static class WaterReflections
             {
                 Texture = WaterShaderData.Instance._distortionTarget,
                 Sampler = SamplerState.LinearClamp
+            };
+            shader.Parameters.liquidTypeMask = new HlslSampler2D
+            {
+                Texture = LiquidTypeTargetManager.TargetLease.Target,
+                Sampler = SamplerState.PointWrap
             };
             shader.Apply();
 
