@@ -2,6 +2,7 @@
 using Microsoft.Xna.Framework.Graphics;
 using MonoMod.Cil;
 using Terraria;
+using Terraria.ModLoader;
 
 namespace RenderReprise.Common;
 
@@ -22,6 +23,9 @@ partial class TargetChunkManager
 
         c.EmitDelegate(DeferTargets);
         c.EmitBrtrue(skipTargets);
+
+        c.GotoNext(MoveType.After, x => x.MatchCall(typeof(SystemLoader), nameof(SystemLoader.ModifyTransformMatrix)));
+        c.EmitDelegate(RenderDeferredTargets);
 
         c.GotoNext(x => x.MatchCall<Main>(nameof(Main.DrawBG)));
         c.GotoNext(MoveType.After, x => x.MatchStsfld<Main>(nameof(Main.screenPosition)));

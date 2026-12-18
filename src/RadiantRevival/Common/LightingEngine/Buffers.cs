@@ -4,6 +4,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using MonoMod.Cil;
+using RenderReprise.Common;
 using Terraria;
 using Terraria.ModLoader;
 
@@ -54,7 +55,7 @@ partial class LightingEngine
     ///     <br />
     ///     This is to help with rendering of partially-offscreen entities.
     /// </summary>
-    public static int BufferOffscreenTileRange => 1;
+    public static int BufferOffscreenTileRange => 1 + TargetChunkManager.ExtraViewPadding / 16;
 
     /// <summary>
     ///     The light map buffer in tile-space.  This is the canonical buffer,

@@ -190,6 +190,9 @@ public static partial class TargetChunkManager
         }
     }
 
+    private static int MovementPadding => 16 * 2;
+    public static int ExtraViewPadding => 192 - MovementPadding;
+
     public static bool CanAdvanceAnimations => pass is null || pass.IsLast;
 
     // TODO: Point obviously looks better but Linear could help with legibility
@@ -236,13 +239,44 @@ public static partial class TargetChunkManager
             return true;
         }
 
-        if (refreshLayers)
+        RefreshLayers();
+        return false;
+    }
+
+    private static void RefreshLayers()
+    {
+        if (!refreshLayers)
         {
-            InvalidateLayers();
-            refreshLayers = false;
+            return;
         }
 
-        return false;
+        InvalidateLayers();
+        refreshLayers = false;
+    }
+
+    private static bool FitsInLayers(Vector2 zoom)
+    {
+        if (zoom is { X: >= 1f, Y: >= 1f })
+        {
+            return true;
+        }
+
+        var margin = int.Min(ExtraViewPadding, Main.offScreenRange - MovementPadding) * 2;
+        return Main.screenWidth / zoom.X <= Main.screenWidth + margin
+            && Main.screenHeight / zoom.Y <= Main.screenHeight + margin;
+    }
+
+    private static void RenderDeferredTargets()
+    {
+        // ModifyTransformMatrix can change the requested zoom.  Update the
+        // layers before binding the sky targets to avoid discarding the sky.
+        if (!NeedsChunks() || !FitsInLayers(Main.GameViewMatrix.RenderZoom))
+        {
+            return;
+        }
+
+        RefreshLayers();
+        Main.instance.RenderToTargets();
     }
 
     private static void DoDraw_RestoreState(On_Main.orig_DoDraw orig, Main self, GameTime time)
@@ -269,16 +303,8 @@ public static partial class TargetChunkManager
         }
 
         var zoom = Main.GameViewMatrix.RenderZoom;
-        if (zoom is { X: >= 1f, Y: >= 1f })
+        if (FitsInLayers(zoom))
         {
-            // ModifyTransformMatrix or similar might change the zoom-out effect
-            // after the fact so check again here.
-            if (NeedsChunks())
-            {
-                InvalidateLayers();
-                Main.instance.RenderToTargets();
-            }
-
             return;
         }
 
