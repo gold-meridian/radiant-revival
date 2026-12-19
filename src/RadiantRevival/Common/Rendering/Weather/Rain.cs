@@ -218,7 +218,6 @@ public static class Rain
         }
 
         _ = ChunkedWorldRenderer.CompositeLayer(Main.tileTarget);
-        _ = ChunkedWorldRenderer.CompositeLayer(Main.waterTarget);
     }
 
     private static void RenderTiles_MaskTarget(On_Main.orig_RenderTiles orig, Main self)

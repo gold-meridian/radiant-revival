@@ -16,7 +16,6 @@ float surfaceTurbulenceTime;
 float surfaceTurbulence;
 float reflectionVerticalScrunchingFactor;
 float reflectionLightSharpnessFactor;
-float2 waterSceneOffset;
 float2 zoom;
 float2 screenPosition;
 float2 screenSize;
@@ -140,7 +139,7 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     float4 baseColor = tex2D(screenTexture, uv);
     
     float maskOpacity = tex2D(waterMask, uv).a;
-    float4 liquidTypeData = tex2D(liquidTypeMask, (uv - 0.5) / zoom + 0.5 - waterSceneOffset / screenSize);
+    float4 liquidTypeData = tex2D(liquidTypeMask, uv);
     
     bool lava = liquidTypeData.r >= 0.01;
     bool honey = liquidTypeData.g >= 0.01;

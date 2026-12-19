@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
@@ -67,6 +68,8 @@ partial class ChunkedWorldRenderer
         }
     }
 
+    public static event Action? OnChunkRendered;
+
     private static readonly Dictionary<object, RenderTargetLease> composites = new(ReferenceEqualityComparer.Instance);
 
     public static RenderTarget2D? CompositeLayer(WorldSceneLayerTarget layer)
@@ -81,23 +84,50 @@ partial class ChunkedWorldRenderer
             return null;
         }
 
-        var clearTarget = false;
-        if (!composites.TryGetValue(key, out var lease))
+        var target = GetOrCreateComposite(key, pass.Viewport, Main.offScreenRange, out var clear);
         {
-            clearTarget = true;
+            pass.DrawCompositeLayer(layer, target, clear);
+        }
+        return target;
+    }
 
-            var margin = Main.offScreenRange * 2;
-            var size = pass.Viewport;
-            {
-                lease = RenderTargetPool.Shared.Rent(Graphics.Device, size.X + margin, size.Y + margin);
-                {
-                    lease.Target.RenderTargetUsage = RenderTargetUsage.PreserveContents;
-                }
-            }
-            composites.Add(key, lease);
+    public static void CompositeChunk(RenderTarget2D texture)
+    {
+        if (pass is null || capture is not null)
+        {
+            return;
         }
 
-        pass.DrawCompositeLayer(layer, lease.Target, clearTarget);
+        var target = GetOrCreateComposite(texture, pass.Viewport, 0, out var clearTarget);
+        using (new ChunkTargetScope(target))
+        {
+            if (clearTarget)
+            {
+                Graphics.Device.Clear(Color.Transparent);
+            }
+
+            pass.DrawChunk(texture, BlendState.Opaque);
+        }
+    }
+
+    private static RenderTarget2D GetOrCreateComposite(object key, Point size, int padding, out bool clearTarget)
+    {
+        clearTarget = !composites.TryGetValue(key, out var lease);
+
+        if (lease is not null)
+        {
+            return lease.Target;
+        }
+
+        var margin = padding * 2;
+        {
+            lease = RenderTargetPool.Shared.Rent(Graphics.Device, size.X + margin, size.Y + margin);
+            {
+                lease.Target.RenderTargetUsage = RenderTargetUsage.PreserveContents;
+            }
+        }
+
+        composites.Add(key, lease);
         return lease.Target;
     }
 

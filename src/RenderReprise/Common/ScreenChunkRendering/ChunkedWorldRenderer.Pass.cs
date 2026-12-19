@@ -114,26 +114,32 @@ partial class ChunkedWorldRenderer
             }
             else
             {
+                OnChunkRendered?.Invoke();
                 scratchScope?.Dispose();
                 scratchScope = null;
 
-                var source = chunk.Source;
-                var location = chunk.Destination;
-                if (gameViewMatrix.Effects.HasFlag(SpriteEffects.FlipVertically))
-                {
-                    source.Y = Viewport.Y - source.Bottom;
-                    location.Y = Viewport.Y - 2f * translation.Y - location.Y - source.Height;
-                }
-
-                var sb = Main.spriteBatch;
-                sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, PresentationSampler, DepthStencilState.None, RasterizerState.CullNone);
-                {
-                    sb.Draw(scratch.Target, location * renderZoom, source, Color.White, 0f, Vector2.Zero, renderZoom, SpriteEffects.None, 0f);
-                }
-                sb.End();
+                DrawChunk(scratch.Target, BlendState.AlphaBlend);
             }
 
             return ++chunkIndex < grid.Count;
+        }
+
+        public void DrawChunk(Texture2D texture, BlendState blend)
+        {
+            var source = chunk.Source;
+            var location = chunk.Destination;
+            if (gameViewMatrix.Effects.HasFlag(SpriteEffects.FlipVertically))
+            {
+                source.Y = Viewport.Y - source.Bottom;
+                location.Y = Viewport.Y - 2f * translation.Y - location.Y - source.Height;
+            }
+
+            var sb = Main.spriteBatch;
+            sb.Begin(SpriteSortMode.Deferred, blend, PresentationSampler, DepthStencilState.None, RasterizerState.CullNone);
+            {
+                sb.Draw(texture, location * renderZoom, source, Color.White, 0f, Vector2.Zero, renderZoom, SpriteEffects.None, 0f);
+            }
+            sb.End();
         }
 
         public void Dispose()

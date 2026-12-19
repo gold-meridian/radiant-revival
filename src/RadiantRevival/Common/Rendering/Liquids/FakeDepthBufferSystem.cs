@@ -4,6 +4,7 @@ using MonoMod.Cil;
 using System;
 using System.Diagnostics;
 using System.Reflection;
+using RenderReprise.Common;
 using Terraria;
 using Terraria.GameContent.Events;
 using Terraria.ModLoader;
@@ -37,6 +38,8 @@ public static class FakeDepthBufferSystem
         }
     }
 
+    private static RenderTarget2D? scene;
+
     private static int startupDelay;
 
     private static int interceptionScopeDepth;
@@ -54,11 +57,7 @@ public static class FakeDepthBufferSystem
     /// <summary>
     ///     The game's depth buffer.
     /// </summary>
-    public static RenderTargetLease DepthBuffer
-    {
-        get;
-        private set;
-    }
+    public static RenderTargetLease DepthBuffer { get; private set; }
 #pragma warning restore CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
 
     [OnLoad]
@@ -75,17 +74,29 @@ public static class FakeDepthBufferSystem
         On_Main.RenderBackground += PreserveRtStateProperty_RenderBackground;
         On_Main.DrawPlayers_AfterProjectiles += WorkWithPlayers;
         MonoModHooks.Add(typeof(SpriteBatch).GetMethod(nameof(SpriteBatch.DrawPrimitives), BindingFlags.NonPublic | BindingFlags.Instance), InterceptSpritebatchShader);
-
-        Main.OnPreDraw += ClearDepthBuffer;
+        ChunkedWorldRenderer.OnChunkRendered += CompositeDepth;
     }
 
     [OnUnload]
-    internal static void Unload() => Main.OnPreDraw -= ClearDepthBuffer;
-
-    private static void ClearDepthBuffer(GameTime obj)
+    internal static void Unload()
     {
-        using (DepthBuffer?.Scope(clearColor: Color.Transparent))
-        { }
+        Main.RunOnMainThread(DepthBuffer.Dispose);
+    }
+
+    private static void CompositeDepth()
+    {
+        ChunkedWorldRenderer.CompositeChunk(DepthBuffer.Target);
+    }
+
+    // TODO: This is to ensure each chunk draws only into its own scene, but the
+    //       necessity of the safeguards here are dubious.
+    private static void ResetDepth()
+    {
+        interceptionScopeDepth = 0;
+        depthValue = 0f;
+        scene = Graphics.Device.renderTargetCount == 1 ? Graphics.Device.renderTargetBindings[0].RenderTarget as RenderTarget2D : null;
+
+        using (DepthBuffer.Scope(clearColor: Color.Transparent)) { }
     }
 
     [ModSystemHooks.OnWorldLoad]
@@ -100,10 +111,10 @@ public static class FakeDepthBufferSystem
 
         // Background rendering.
         c.GotoNext(MoveType.Before, i => i.MatchCallOrCallvirt<ScreenDarkness>(nameof(ScreenDarkness.DrawBack)));
-        var screenDarknessBack = c.Index;
         c.GotoPrev(MoveType.Before, i => i.MatchLdsfld<Main>(nameof(Main.shimmerAlpha)));
+        c.EmitDelegate(ResetDepth);
         Enter(c, 0.05f);
-        c.Goto(screenDarknessBack);
+        c.GotoNext(MoveType.Before, i => i.MatchCallOrCallvirt<ScreenDarkness>(nameof(ScreenDarkness.DrawBack)));
         Exit(c);
 
         // After-tiles and projectiles.
@@ -224,7 +235,7 @@ public static class FakeDepthBufferSystem
 
     private static void WorkWithPlayers(On_Main.orig_DrawPlayers_AfterProjectiles orig, Main self)
     {
-        using var target = ScreenspaceTargetProvider.Shared.Create(Main.instance.GraphicsDevice);
+        using var target = RenderTargetPool.Shared.Rent(Graphics.Device, Main.screenWidth, Main.screenHeight);
         using (Main.spriteBatch.Scope())
         using (target.Scope(clearColor: Color.Transparent))
             orig(self);
@@ -238,16 +249,26 @@ public static class FakeDepthBufferSystem
         }
     }
 
-    private static void Enter(ILCursor c, float depth) => c.EmitDelegate(() =>
+    private static void Enter(ILCursor c, float depth)
     {
-        activeScope = new InterceptionScope(depth);
-    });
+        c.EmitDelegate(
+            () =>
+            {
+                activeScope = new InterceptionScope(depth);
+            }
+        );
+    }
 
-    private static void Exit(ILCursor c) => c.EmitDelegate(activeScope.Dispose);
+    private static void Exit(ILCursor c)
+    {
+        c.EmitDelegate(activeScope.Dispose);
+    }
 
     private static void InterceptSpritebatchShader(Action<SpriteBatch, Texture, int, int> orig, SpriteBatch self, Texture texture, int baseSprite, int batchSize)
     {
-        if (startupDelay <= 3 || Main.gameMenu || DepthBuffer is null)
+        if (startupDelay <= 3 || Main.gameMenu || DepthBuffer is null || !InterceptionActive
+         || scene is null || self.GraphicsDevice.renderTargetCount != 1
+         || self.GraphicsDevice.renderTargetBindings[0].RenderTarget != scene)
         {
             orig(self, texture, baseSprite, batchSize);
             return;
@@ -258,7 +279,7 @@ public static class FakeDepthBufferSystem
         var originalBindings = GetAndPreserveCurrentBindings();
         try
         {
-            if (InterceptionActive && self.customEffect is null && self.sortMode != SpriteSortMode.Immediate)
+            if (self.customEffect is null && self.sortMode != SpriteSortMode.Immediate)
             {
                 interceptionHappened = true;
 
