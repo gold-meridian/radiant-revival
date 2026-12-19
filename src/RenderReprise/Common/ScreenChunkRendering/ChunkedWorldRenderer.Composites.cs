@@ -8,13 +8,10 @@ namespace RenderReprise.Common;
 
 // Handles compositing world scene layers for post-processing effects.
 
-// TODO(perf): Decouple RtUsage from RtPool keying since those can be changed.
-
 partial class ChunkedWorldRenderer
 {
     partial class WorldPass
     {
-        // TODO: Could be nice for mods to add their own layer associations?
         public WorldSceneLayerTarget OriginalLayer(WorldSceneLayerTarget layer)
         {
             if (layer == Main.tileTarget)
@@ -45,7 +42,7 @@ partial class ChunkedWorldRenderer
             return layer == Main.backgroundTarget ? originalLayers.Background : layer;
         }
 
-        public void DrawCompositeLayer(WorldSceneLayerTarget layer, RenderTarget2D target)
+        public void DrawCompositeLayer(WorldSceneLayerTarget layer, RenderTarget2D target, bool clearTarget)
         {
             var padding = new Vector2(Main.offScreenRange);
             var source = chunk.Source;
@@ -55,7 +52,7 @@ partial class ChunkedWorldRenderer
 
             using (new ChunkTargetScope(target))
             {
-                if (chunkIndex == 0)
+                if (clearTarget)
                 {
                     Graphics.Device.Clear(Color.Transparent);
                 }
@@ -70,18 +67,25 @@ partial class ChunkedWorldRenderer
         }
     }
 
-    private static readonly Dictionary<WorldSceneLayerTarget, RenderTargetLease> composites = [];
+    private static readonly Dictionary<object, RenderTargetLease> composites = new(ReferenceEqualityComparer.Instance);
 
     public static RenderTarget2D? CompositeLayer(WorldSceneLayerTarget layer)
+    {
+        return pass is not null && capture is null ? CompositeLayer(layer, pass.OriginalLayer(layer)) : null;
+    }
+
+    public static RenderTarget2D? CompositeLayer(WorldSceneLayerTarget layer, object key)
     {
         if (pass is null || capture is not null)
         {
             return null;
         }
 
-        var key = pass.OriginalLayer(layer);
+        var clearTarget = false;
         if (!composites.TryGetValue(key, out var lease))
         {
+            clearTarget = true;
+
             var margin = Main.offScreenRange * 2;
             var size = pass.Viewport;
             {
@@ -93,13 +97,18 @@ partial class ChunkedWorldRenderer
             composites.Add(key, lease);
         }
 
-        pass.DrawCompositeLayer(layer, lease.Target);
+        pass.DrawCompositeLayer(layer, lease.Target, clearTarget);
         return lease.Target;
     }
 
     public static RenderTarget2D? GetCompositeLayer(WorldSceneLayerTarget layer)
     {
-        return composites.GetValueOrDefault(layer)?.Target;
+        return GetCompositeLayer((object)layer);
+    }
+
+    public static RenderTarget2D? GetCompositeLayer(object key)
+    {
+        return composites.GetValueOrDefault(key)?.Target;
     }
 
     private static void ReleaseComposites()

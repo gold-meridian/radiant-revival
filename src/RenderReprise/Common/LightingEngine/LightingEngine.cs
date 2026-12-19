@@ -1,4 +1,4 @@
-﻿namespace RadiantRevival.Common;
+﻿namespace RenderReprise.Common;
 
 /// <summary>
 ///     Provides APIs for interfacing with the vanilla lighting engine and our

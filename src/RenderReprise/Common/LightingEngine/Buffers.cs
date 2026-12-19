@@ -4,29 +4,24 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using MonoMod.Cil;
-using RenderReprise.Common;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 partial class LightingEngine
 {
     private sealed class Buffers : IStatic<Buffers>
     {
-        public required RenderTargetLease TileSpaceBuffer { get; init; }
+        public static bool LoadOnMainThread => true;
 
-        public required RenderTargetLease ScreenSpaceBuffer { get; init; }
+        public RenderTargetLease? TileSpaceBuffer { get; set; }
 
-        public static Buffers LoadData(Mod mod)
+        public RenderTargetLease? ScreenSpaceBuffer { get; set; }
+
+        public RenderTargetLease GetTileSpaceBuffer()
         {
-            return Main.RunOnMainThread(
-                () => new Buffers
-                {
-                    TileSpaceBuffer = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetBufferSize),
-                    ScreenSpaceBuffer = ScreenspaceTargetProvider.Shared.Create(Graphics.Device),
-                }
-            ).GetAwaiter().GetResult();
+            return TileSpaceBuffer ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetBufferSize);
 
             static (int, int) GetBufferSize(int width, int height)
             {
@@ -37,15 +32,15 @@ partial class LightingEngine
             }
         }
 
+        public static Buffers LoadData(Mod mod)
+        {
+            return new Buffers();
+        }
+
         public static void UnloadData(Buffers data)
         {
-            Main.RunOnMainThread(
-                () =>
-                {
-                    data.TileSpaceBuffer.Dispose();
-                    data.ScreenSpaceBuffer.Dispose();
-                }
-            );
+            data.TileSpaceBuffer?.Dispose();
+            data.ScreenSpaceBuffer?.Dispose();
         }
     }
 
@@ -62,13 +57,27 @@ partial class LightingEngine
     ///     where each tile corresponds to a single pixel in a 2-dimensional
     ///     grid.
     /// </summary>
-    public static RenderTargetLease TileSpaceBuffer => Buffers.Instance.TileSpaceBuffer;
+    public static RenderTargetLease TileSpaceBuffer
+    {
+        get
+        {
+            if (Buffers.Instance.TileSpaceBuffer is { } buffer)
+            {
+                return buffer;
+            }
 
-    /// <summary>
-    ///     The light map buffer in screen-space.  This is derived from
-    ///     <see cref="TileSpaceBuffer"/>.  TODO: Make public?
-    /// </summary>
-    private static RenderTargetLease ScreenSpaceBuffer => Buffers.Instance.ScreenSpaceBuffer;
+            buffer = Buffers.Instance.GetTileSpaceBuffer();
+
+            if (!Main.gameMenu)
+            {
+                PopulateTileSpaceBuffer();
+            }
+
+            return buffer;
+        }
+    }
+
+    private static RenderTargetLease ScreenSpaceBuffer => Buffers.Instance.ScreenSpaceBuffer ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device);
 
     private static Color[] colorBuffer = [];
     private static bool debugLightMap;
@@ -86,11 +95,18 @@ partial class LightingEngine
 
             c.GotoNext(x => x.MatchStsfld<Main>(nameof(Main.onlyDrawFancyUI)));
             c.GotoNext(MoveType.After, x => x.MatchCall<Lighting>(nameof(Lighting.LightTiles)));
-            c.EmitDelegate(
-                () =>
+            c.EmitStaticDelegateUnsafe(
+                static () =>
                 {
-                    PopulateBuffers();
-                    TransferBuffers();
+                    if (Buffers.Instance.TileSpaceBuffer is not null || debugLightMap)
+                    {
+                        PopulateTileSpaceBuffer();
+                    }
+
+                    if (debugLightMap)
+                    {
+                        TransferBuffers();
+                    }
                 }
             );
         };
@@ -102,9 +118,9 @@ partial class LightingEngine
         };
     }
 
-    internal static unsafe void PopulateBuffers(bool scaleToView = false)
+    public static unsafe void PopulateTileSpaceBuffer(bool scaleToView = false)
     {
-        var lightingBuffer = TileSpaceBuffer.Target;
+        var lightingBuffer = Buffers.Instance.GetTileSpaceBuffer().Target;
 
         var bufferSize = lightingBuffer.Width * lightingBuffer.Height;
         if (colorBuffer.Length < bufferSize)

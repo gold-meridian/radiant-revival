@@ -1,4 +1,5 @@
-﻿using Microsoft.Xna.Framework;
+﻿using System;
+using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Graphics;
 
@@ -14,19 +15,15 @@ partial class ChunkedWorldRenderer
 
         private void SelectChunkLayers()
         {
-            // Special case for first chunk,
             if (chunkIndex == 0)
             {
                 originalLayers = LayerTargets.Current;
                 originalBackgroundSwap = Main.backgroundTargetSwap;
             }
 
-            var layers = GetChunkLayers(Viewport, chunkIndex);
-            {
-                activeLayers?.SwapTileLists();
-                activeLayers = layers;
-            }
-            layers.Bind(Main.screenPosition - Anchor);
+            activeLayers?.Unbind();
+            activeLayers = GetChunkLayers(Viewport, chunkIndex);
+            activeLayers.Bind(Main.screenPosition - Anchor);
         }
 
         private void RestoreLayers()
@@ -37,9 +34,15 @@ partial class ChunkedWorldRenderer
             }
 
             Main.instance.ApplyPendingBackgroundTargetSwap();
-            activeLayers?.SwapTileLists();
-            originalLayers.Bind();
-            Main.backgroundTargetSwap = originalBackgroundSwap;
+            try
+            {
+                activeLayers?.Unbind();
+            }
+            finally
+            {
+                originalLayers.Bind();
+                Main.backgroundTargetSwap = originalBackgroundSwap;
+            }
         }
 
         private void RenderChunkLayers()
@@ -54,6 +57,11 @@ partial class ChunkedWorldRenderer
             {
                 Main.instance.ApplyPendingBackgroundTargetSwap();
                 Main.renderCount = oldRenderCount;
+            }
+
+            if (camera is null)
+            {
+                OnChunkLayersRendered?.Invoke();
             }
         }
 
@@ -97,6 +105,8 @@ partial class ChunkedWorldRenderer
             }
         }
     }
+
+    public static event Action? OnChunkLayersRendered;
 
     private static void InvalidateLayers()
     {

@@ -1,11 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using GoldMeridian.CodeAnalysis;
 using Microsoft.Xna.Framework;
-using MonoMod.Cil;
 using Terraria;
+using Terraria.DataStructures;
 using Terraria.Graphics.Light;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 partial class LightingEngine
 {
@@ -65,7 +66,7 @@ partial class LightingEngine
 
             var fbMap = FullbrightLightMap.GetLightMap(data.ExposedLightMap.Width, data.ExposedLightMap.Height);
             var oldMap = data.ExposedLightMap;
-            data.ExposedLightMap = oldMap;
+            data.ExposedLightMap = fbMap;
 
             var oldStates = engine._states;
             engine._states = FullbrightLightMap.GetLegacyStates(oldStates);
@@ -81,29 +82,47 @@ partial class LightingEngine
                    )
                   .Build();
         }
+
+        public void PrepareLighting(Rectangle area, bool isCapture)
+        {
+            // See LegacyLighting.Rebuild for padding
+            const int padding = 2 * 45 + 10;
+            if (engine._states is null || engine._states.Length < Main.screenWidth / 16 + padding || engine._states[0].Length < Main.screenHeight / 16 + padding)
+            {
+                var lights = engine._tempLights;
+                engine.Rebuild();
+                engine._tempLights = lights;
+                Main.renderCount = 99;
+            }
+
+            PrepareDefaultLighting(area, isCapture);
+        }
+
+        public ILightingEngine CreateCaptureEngine()
+        {
+            var copy = new LegacyLighting(Main.Camera)
+            {
+                Mode = engine.Mode,
+                _tempLights = new Dictionary<Point16, LegacyLighting.ColorTriplet>(engine._tempLights),
+            };
+            copy.Rebuild();
+            Main.renderCount = 99;
+            return copy;
+        }
     }
 
     [OnLoad]
     private static void LoadLegacyImplementation()
     {
-        RegisterAdvancedEngineConverter<LegacyLighting>(static engine => new LegacyLightingAdvanced(engine));
+        var vanilla = new LegacyLightingAdvanced(Lighting.LegacyEngine);
+        RegisterAdvancedEngineConverter<LegacyLighting>(engine => ReferenceEquals(engine, Lighting.LegacyEngine) ? vanilla : new LegacyLightingAdvanced(engine));
 
-        IL_LegacyLighting.Rebuild += il =>
+        On_LegacyLighting.Rebuild += (orig, self) =>
         {
-            var c = new ILCursor(il);
+            orig(self);
 
-            c.GotoNext(MoveType.Before, x => x.MatchCallOrCallvirt<LightMap>(nameof(LightMap.SetSize)));
-            c.Remove();
-
-            c.EmitLdarg0();
-            c.EmitDelegate(
-                (LightMap lightMap, int width, int height, LegacyLighting self) =>
-                {
-                    lightMap.SetSize(width, height);
-                    self.Data ??= new LegacyLightingData { ExposedLightMap = new LightMap() };
-                    self.Data.ExposedLightMap.SetSize(width, height);
-                }
-            );
+            var data = self.Data ??= new LegacyLightingData { ExposedLightMap = new LightMap() };
+            data.ExposedLightMap.SetSize(self._lightMap.Width, self._lightMap.Height);
         };
 
         On_LegacyLighting.ProcessArea += (orig, self, area) =>

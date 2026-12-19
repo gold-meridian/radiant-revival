@@ -152,7 +152,7 @@ public static class Rain
         On_Main.DrawRain += DrawRain_Update;
 
         On_Main.RenderTiles += RenderTiles_MaskTarget;
-        On_Main.RenderToTargets += RenderToTargets_CollectWeatherLayers;
+        ChunkedWorldRenderer.OnChunkLayersRendered += CollectWeatherLayers;
 
         IL_Main.DoDraw += DoDraw_DrawBackgroundRain;
     }
@@ -210,11 +210,9 @@ public static class Rain
         ).GetAwaiter().GetResult();
     }
 
-    private static void RenderToTargets_CollectWeatherLayers(On_Main.orig_RenderToTargets orig, Main self)
+    private static void CollectWeatherLayers()
     {
-        orig(self);
-
-        if (!ChunkedWorldRenderer.IsChunkedGameplay || (!Active && activeParticles <= 0))
+        if (!Active && activeParticles <= 0)
         {
             return;
         }
@@ -711,7 +709,7 @@ public static class Rain
         if (tiles is not null && water is not null)
         {
             DrawMask(tiles, Vector2.Zero, water, Vector2.Zero);
-            LightingEngine.PopulateBuffers(scaleToView: true);
+            LightingEngine.PopulateTileSpaceBuffer(scaleToView: true);
         }
 
         var distortionShader = Data.Instance.DistortionShader;

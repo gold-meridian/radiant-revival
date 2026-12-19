@@ -1,15 +1,13 @@
 ﻿using System;
 using System.Buffers;
+using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using Terraria;
 
 namespace RenderReprise.Common;
 
 partial class ChunkedWorldRenderer
 {
-    // TODO: Enable mods to record data to the "animation" state as well, maybe?
-
-    // Record animation state to avoid mutations until the final frame.  We try
-    // our best to not make changes but this is convenient, too.
     private readonly struct AnimationState : IDisposable
     {
         private readonly int magmaFrame = Main.magmaBGFrame;
@@ -52,5 +50,96 @@ partial class ChunkedWorldRenderer
         {
             ArrayPool<float>.Shared.Return(liquidAlpha);
         }
+    }
+
+    private sealed class SavedState
+    {
+        private readonly List<(Action Save, Action Restore, Action Release)> entries = [];
+        private int saved;
+
+        public void Register<T>(Func<T> save, Action<T> restore, Action<T>? release)
+        {
+            var value = default(T)!;
+            entries.Add((() => value = save(), () => restore(value), Release));
+            return;
+
+            void Release()
+            {
+                var snapshot = value;
+                value = default(T)!;
+                release?.Invoke(snapshot);
+            }
+        }
+
+        public void Save()
+        {
+            for (; saved < entries.Count; saved++)
+            {
+                entries[saved].Save();
+            }
+        }
+
+        public void Restore()
+        {
+            for (var i = saved - 1; i >= 0; i--)
+            {
+                entries[i].Restore();
+            }
+        }
+
+        public void Finish(bool restore)
+        {
+            var ex = default(Exception);
+            while (saved > 0)
+            {
+                var entry = entries[--saved];
+                if (restore)
+                {
+                    Run(entry.Restore);
+                }
+
+                Run(entry.Release);
+            }
+
+            if (ex is not null)
+            {
+                ExceptionDispatchInfo.Throw(ex);
+            }
+
+            return;
+
+            void Run(Action action)
+            {
+                try
+                {
+                    action();
+                }
+                catch (Exception e)
+                {
+                    ex ??= e;
+                }
+            }
+        }
+    }
+
+    private static readonly SavedState animation_state = new();
+    private static readonly SavedState capture_state = new();
+
+    public static void RegisterAnimationState<T>(
+        Func<T> save,
+        Action<T> restore,
+        Action<T>? release = null
+    )
+    {
+        animation_state.Register(save, restore, release);
+    }
+
+    public static void RegisterCaptureState<T>(
+        Func<T> save,
+        Action<T> restore,
+        Action<T>? release = null
+    )
+    {
+        capture_state.Register(save, restore, release);
     }
 }

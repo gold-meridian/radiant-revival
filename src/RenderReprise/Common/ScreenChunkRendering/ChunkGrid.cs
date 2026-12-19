@@ -2,6 +2,16 @@
 
 namespace RenderReprise.Common;
 
+public readonly record struct WorldChunk(
+    int Index,
+    int Count,
+    Vector2 Origin,
+    Point ViewSize,
+    Point Offset,
+    Rectangle Source,
+    Vector2 Zoom
+);
+
 internal readonly record struct ChunkGrid(Point Size, Point Viewport)
 {
     public readonly record struct Chunk(Point Offset, Rectangle Source)

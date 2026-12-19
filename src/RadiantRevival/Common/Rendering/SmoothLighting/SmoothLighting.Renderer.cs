@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using RadiantRevival.Core;
+using RenderReprise.Common;
 using Terraria;
 using Terraria.ModLoader;
 
@@ -22,11 +23,14 @@ public static class SmoothLightingRenderer
     {
         public required WrapperShaderData<Assets.SmoothLighting.VanillaSmoothLightingSampler.Parameters> EntityLightingShader { get; init; }
 
+        public required RenderTargetLease LightMap { get; init; }
+
         public static Data LoadData(Mod mod)
         {
             return Main.RunOnMainThread(
                 () => new Data
                 {
+                    LightMap = LightingEngine.TileSpaceBuffer,
                     EntityLightingShader = Assets.SmoothLighting.VanillaSmoothLightingSampler.CreateSmoothLightingShader(),
                 }
             ).GetAwaiter().GetResult();
@@ -107,7 +111,7 @@ public static class SmoothLightingRenderer
                 effect.Parameters.LightMap = new HlslSampler2D
                 {
                     Sampler = SamplerState.LinearClamp,
-                    Texture = LightingEngine.TileSpaceBuffer.Target,
+                    Texture = Data.Instance.LightMap.Target,
                 };
 
                 effect.Apply();
@@ -121,7 +125,7 @@ public static class SmoothLightingRenderer
     private static bool ShouldInterceptEffect(SpriteBatch sb, [NotNullWhen(returnValue: true)] out ApplicationState? state)
     {
         state = null;
-        
+
         if (!IsCurrentlyApplied)
         {
             return false;

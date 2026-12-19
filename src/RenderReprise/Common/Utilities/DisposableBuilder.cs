@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 /// <summary>
 ///     Fluent <see cref="IDisposable"/> action builder.

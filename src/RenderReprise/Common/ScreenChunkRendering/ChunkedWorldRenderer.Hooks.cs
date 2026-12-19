@@ -91,24 +91,18 @@ partial class ChunkedWorldRenderer
             for (var i = 0; i < 2; i++)
             {
                 c.GotoNext(MoveType.After, x => x.MatchCall(typeof(WiresUI.Settings), $"get_{nameof(WiresUI.Settings.DrawWires)}"));
-                c.EmitStaticDelegateUnsafe(static (bool drawWires) => capture?.Settings.CaptureMech ?? drawWires);
+                c.EmitStaticDelegateUnsafe(static (bool drawWires) => CurrentCapture?.CaptureMech ?? drawWires);
             }
 
-            // TODO: Still need to figure out how much we care about overlays.
             c.GotoNext(MoveType.After, x => x.MatchCallvirt<OverlayManager>(nameof(OverlayManager.Draw)));
             var afterForegroundEntities = SkipIfEntitiesHidden(c);
             c.GotoNext(MoveType.After, x => x.MatchCall<Main>(nameof(Main.DrawPaladinsShield)));
             c.MarkLabel(afterForegroundEntities);
         }
 
-        // TODO: Better docs here later since this is sort of hard to follow.
-
-        // Complete chunk rendering.  Once chunks are finished we can apply
-        // actual screen effects, but for camera mode the screen effects should
-        // be applied each time instead of at the end.
         var drawEffects = c.DefineLabel();
         c.GotoNext(MoveType.After, x => x.MatchCallvirt<SpriteBatch>(nameof(SpriteBatch.End)));
-        c.EmitStaticDelegateUnsafe(static () => capture is { Settings: { CaptureBackground: true, CameraSpaceEffects: true } });
+        c.EmitStaticDelegateUnsafe(static () => CurrentCapture is { CaptureBackground: true, CameraSpaceEffects: true });
         c.EmitBrtrue(drawEffects);
         c.EmitDelegate(AdvanceWorldPass);
         c.EmitBrtrue(drawChunk);

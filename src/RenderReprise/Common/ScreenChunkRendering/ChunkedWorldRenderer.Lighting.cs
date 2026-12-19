@@ -1,6 +1,5 @@
 ﻿using Microsoft.Xna.Framework;
 using Terraria;
-using Terraria.Graphics.Light;
 
 namespace RenderReprise.Common;
 
@@ -10,34 +9,13 @@ partial class ChunkedWorldRenderer
     {
         private void PrepareLighting()
         {
-            // Lighting can be processed over the entire visible area rather
-            // than per-chunk, thankfully.
-            var area = camera?.Area ?? Main.GetAreaToLight();
-
-            // TODO: New engine hooks for this stuff, too.
-            if (Lighting._activeEngine is LightingEngine engine)
+            LightingEngine.TryGetCurrentEngine(out var engine);
+            if (engine is { UsesUnscaledView: false })
             {
-                if (camera is null)
-                {
-                    Lighting.LightTiles(area);
-
-                    if (engine._activeProcessedArea.Contains(area))
-                    {
-                        return;
-                    }
-                }
-
-                engine._state = LightingEngine.EngineState.Scan;
-                Lighting.LightTiles(area);
-                Lighting.LightTiles(area);
+                engine.PrepareLighting(camera?.Area ?? Main.GetAreaToLight(), camera is not null);
                 return;
             }
 
-            PrepareLegacyLighting();
-        }
-
-        private void PrepareLegacyLighting()
-        {
             try
             {
                 Main.screenPosition = origin;
@@ -46,20 +24,13 @@ partial class ChunkedWorldRenderer
                 Main.screenHeight = grid.Size.Y;
 
                 var area = Main.GetAreaToLight();
-                if (Lighting._activeEngine is LegacyLighting legacy && (legacy._states.Length < Main.screenWidth / 16 + 100 || legacy._states[0].Length < Main.screenHeight / 16 + 100))
+                if (engine is null)
                 {
-                    var lights = legacy._tempLights;
-                    {
-                        legacy.Rebuild();
-                        legacy._tempLights = lights;
-                    }
-                    Main.renderCount = 99;
+                    LightingEngine.PrepareDefaultLighting(area, isCapture: camera is not null);
                 }
-
-                var steps = camera is not null || Main.renderCount == 99 ? 3 : 1;
-                for (var i = 0; i < steps; i++)
+                else
                 {
-                    Lighting.LightTiles(area);
+                    engine.PrepareLighting(area, isCapture: camera is not null);
                 }
             }
             finally

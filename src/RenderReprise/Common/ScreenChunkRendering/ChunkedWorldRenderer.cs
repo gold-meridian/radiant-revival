@@ -2,12 +2,10 @@
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.GameInput;
+using Terraria.Graphics.Capture;
+using Terraria.Graphics.Effects;
 
 namespace RenderReprise.Common;
-
-// TODO(perf): Chunks are sized at regular world scene layer target/viewport
-//             sizes to ensure mod compatibility but if we used a larger maximum
-//             maximum size it could help with performance.
 
 /// <summary>
 ///     Enables rendering the game world at a larger resolution than the
@@ -15,8 +13,6 @@ namespace RenderReprise.Common;
 /// </summary>
 public static partial class ChunkedWorldRenderer
 {
-    // TODO: Sort of arbitrary 2-tile padding for movement but I haven't noticed
-    //       any visible issues with it.
     private const int movement_padding = 2 * 16;
 
     public static int MaxViewPadding => 192 - movement_padding;
@@ -32,11 +28,17 @@ public static partial class ChunkedWorldRenderer
     /// </summary>
     public static bool CanAdvanceAnimations => capture is null && (pass is null || pass.IsLastChunk);
 
+    public static WorldChunk? CurrentChunk => pass?.CurrentChunk;
+
     // TODO: Split up into more options + more biome options?
+    public static CaptureSettings? CurrentCapture => capture?.Settings;
+
+    public static Rectangle? CaptureArea => capture?.Area;
+
     /// <summary>
     ///     Whether entities should render (camera mode).
     /// </summary>
-    public static bool ShouldDrawEntities => capture?.Settings.CaptureEntities ?? true;
+    public static bool ShouldDrawEntities => CurrentCapture?.CaptureEntities ?? true;
 
     // TODO: Turn into a config option.  Linear sampling looks sort of terrible
     //       but may help with fidelity on smaller screens.
@@ -44,9 +46,9 @@ public static partial class ChunkedWorldRenderer
 
     private static bool IsWorldVisible => !Main.gameMenu && !Main.mapFullscreen && !Main.onlyDrawFancyUI;
 
-    // Final zoom is unknown until ModifyTransformationMatrix runs, but we can
-    // make rough assumptions about whether chunks will be needed by checking
-    // the SpriteViewMatrix-rounded zoom at the smallest half-step.
+    // Final zoom is unknown until ModifyTransformMatrix runs, but we can make
+    // rough assumptions about whether chunks will be needed by checking the
+    // SpriteViewMatrix-rounded zoom at the smallest half-step.
     private static bool MayNeedChunks => IsWorldVisible && Main.GameZoomTarget < 1f - 1f / 256f;
 
     private static WorldPass? pass;
@@ -58,6 +60,9 @@ public static partial class ChunkedWorldRenderer
     [OnLoad]
     private static void ApplyHooks()
     {
+        RegisterAnimationState(static () => new AnimationState(), static state => state.Restore(), static state => state.Dispose());
+        RegisterChunkCache(static info => info.BorrowsVanillaLayers ? null : new SpecialTileLists());
+
         On_Main.DoDraw += DoDraw_RestoreState;
         IL_Main.DoDraw += DoDraw_ChunkWorld;
         On_Lighting.LightTiles += LightTiles_OncePerView;
@@ -135,11 +140,16 @@ public static partial class ChunkedWorldRenderer
 
     private static void DoDraw_RestoreState(On_Main.orig_DoDraw orig, Main self, GameTime time)
     {
+        var wasUsingBackbuffer = Graphics.Device.renderTargetCount == 0;
+        var oldCaptureThisFrame = Filters.Scene._captureThisFrame;
+        var completed = false;
+
         var oldFrameTime = frameTime;
         frameTime = time;
         try
         {
             orig(self, time);
+            completed = true;
         }
         finally
         {
@@ -150,6 +160,17 @@ public static partial class ChunkedWorldRenderer
             finally
             {
                 frameTime = oldFrameTime;
+
+                if (!completed)
+                {
+                    Filters.Scene._captureThisFrame = oldCaptureThisFrame;
+
+                    if (wasUsingBackbuffer)
+                    {
+                        Graphics.Device.SetRenderTarget(null);
+                    }
+                }
+
                 ReleaseComposites();
             }
         }

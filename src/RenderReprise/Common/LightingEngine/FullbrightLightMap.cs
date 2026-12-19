@@ -2,7 +2,7 @@
 using Microsoft.Xna.Framework;
 using Terraria.Graphics.Light;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 internal static class FullbrightLightMap
 {

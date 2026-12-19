@@ -12,9 +12,6 @@ partial class ChunkedWorldRenderer
 {
     private sealed partial class WorldPass(CameraCapture? camera, ChunkGrid grid) : IDisposable
     {
-        /// <summary>
-        ///     Whether to update lighting.
-        /// </summary>
         public bool HasLighting { get; private set; }
 
         public Vector2 MouseScale => Vector2.One / renderZoom;
@@ -39,6 +36,11 @@ partial class ChunkedWorldRenderer
 
         public bool ShowOverlayMap => mapStyle == 2;
 
+        public WorldChunk? CurrentChunk =>
+            chunk.Source.IsEmpty
+                ? null
+                : new WorldChunk(chunkIndex, grid.Count, origin, grid.Size, chunk.Offset, chunk.Source, renderZoom);
+
         public bool IsLastChunk => chunkIndex == grid.Count - 1;
 
         private readonly Vector2 screenPosition = Main.screenPosition;
@@ -51,7 +53,6 @@ partial class ChunkedWorldRenderer
         private readonly SpriteViewMatrix chunkView = GetChunkView();
         private readonly RenderTargetLease scratch = RenderTargetPool.Shared.Rent(Graphics.Device, grid.Viewport.X, grid.Viewport.Y);
         private readonly int mapStyle = Main.mapStyle;
-        private readonly AnimationState animations = new();
         private readonly bool alreadyDrawn = WorldUpdateStepper.DrawnThisUpdate;
 
         private int chunkIndex;
@@ -62,8 +63,7 @@ partial class ChunkedWorldRenderer
         {
             if (chunkIndex == 0)
             {
-                // First-chunk tasks
-
+                animation_state.Save();
                 camera?.SaveBackground();
                 PrepareLighting();
                 HasLighting = true;
@@ -76,9 +76,7 @@ partial class ChunkedWorldRenderer
             }
             else
             {
-                // Apply cache for other chunks
-
-                animations.Restore();
+                animation_state.Restore();
             }
 
             WorldUpdateStepper.DrawnThisUpdate = alreadyDrawn || chunkIndex > 0 || camera is not null;
@@ -140,25 +138,26 @@ partial class ChunkedWorldRenderer
 
         public void Dispose()
         {
-            scratchScope?.Dispose();
-            RestoreLayers();
-            vanillaLayersDirty = true;
-            scratch.Dispose();
-
-            Main.mapStyle = mapStyle;
-            Main.screenPosition = screenPosition;
-            Main.GameViewMatrix = gameViewMatrix;
-            Main.GameZoomTarget = gameZoomTarget;
-            PlayerInput.SetZoom_Unscaled();
-            PlayerInput.SetZoom_MouseInWorld();
-            WorldUpdateStepper.DrawnThisUpdate = alreadyDrawn;
-
-            if (camera is not null)
+            try
             {
-                animations.Restore();
+                scratchScope?.Dispose();
+                RestoreLayers();
             }
+            finally
+            {
+                vanillaLayersDirty = true;
+                scratch.Dispose();
 
-            animations.Dispose();
+                Main.mapStyle = mapStyle;
+                Main.screenPosition = screenPosition;
+                Main.GameViewMatrix = gameViewMatrix;
+                Main.GameZoomTarget = gameZoomTarget;
+                PlayerInput.SetZoom_Unscaled();
+                PlayerInput.SetZoom_MouseInWorld();
+                WorldUpdateStepper.DrawnThisUpdate = alreadyDrawn;
+
+                animation_state.Finish(restore: camera is not null || chunkIndex < grid.Count);
+            }
         }
     }
 

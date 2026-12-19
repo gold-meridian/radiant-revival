@@ -1,15 +1,25 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Graphics;
 
 namespace RenderReprise.Common;
 
+public interface IChunkCache
+{
+    void Swap();
+}
+
+public readonly record struct ChunkCacheInfo(
+    int Index,
+    Point TargetSize,
+    bool BorrowsVanillaLayers
+);
+
 partial class ChunkedWorldRenderer
 {
-    // TODO: APIs for inserting extra stuff into LayerTargets, SpecialTileLists.
-
     private record struct LayerTargets
     {
         public static LayerTargets Current => new()
@@ -56,7 +66,7 @@ partial class ChunkedWorldRenderer
     }
 
     // "Special" lists for tile rendering, just animated stuff.
-    private sealed class SpecialTileLists
+    private sealed class SpecialTileLists : IChunkCache
     {
         private int[] specialsCount;
         private Point[][] specialPositions;
@@ -86,24 +96,33 @@ partial class ChunkedWorldRenderer
 
     private sealed class ChunkLayers : IDisposable
     {
+        private readonly bool borrowedLayers;
         private readonly LayerTargets targets;
-        private readonly SpecialTileLists? tileLists;
+        private readonly List<IChunkCache> caches = [];
+
+        private int boundCaches;
         private Vector2? backgroundOffset;
 
-        public ChunkLayers(Point size, bool borrowForFirstChunk)
+        public ChunkLayers(ChunkCacheInfo info)
         {
-            // First chunk gets to reuse already-calculated state if sizes
-            // match.
-            if (borrowForFirstChunk)
-            {
-                targets = LayerTargets.Current;
-                InvalidateLayers();
-                return;
-            }
-
-            tileLists = new SpecialTileLists();
+            borrowedLayers = info.BorrowsVanillaLayers;
             try
             {
+                foreach (var create in cache_factories)
+                {
+                    if (create(info) is { } cache)
+                    {
+                        caches.Add(cache);
+                    }
+                }
+
+                if (borrowedLayers)
+                {
+                    targets = LayerTargets.Current;
+                    InvalidateLayers();
+                    return;
+                }
+
                 targets.SolidTiles = CreateTarget();
                 targets.NonSolidTiles = CreateTarget();
                 targets.Walls = CreateTarget();
@@ -121,50 +140,85 @@ partial class ChunkedWorldRenderer
 
             WorldSceneLayerTarget CreateTarget()
             {
-                return new WorldSceneLayerTarget(Graphics.Device, size.X, size.Y);
+                return new WorldSceneLayerTarget(Graphics.Device, info.TargetSize.X, info.TargetSize.Y);
             }
         }
 
         public bool Matches(Point size)
         {
-            return (tileLists is not null || targets == LayerTargets.Current) && targets.Matches(size);
+            return (!borrowedLayers || targets == LayerTargets.Current) && targets.Matches(size);
         }
 
         public void Bind(Vector2 offset)
         {
             targets.Bind();
-            SwapTileLists();
+            for (; boundCaches < caches.Count; boundCaches++)
+            {
+                caches[boundCaches].Swap();
+            }
 
             Main.backgroundTargetSwap = targets.Background;
-            if (backgroundOffset != offset)
-            {
-                targets.Background._position = Vector2.Zero;
-                backgroundOffset = offset;
-            }
-        }
-
-        public void SwapTileLists()
-        {
-            tileLists?.Swap();
-        }
-
-        public void Dispose()
-        {
-            if (tileLists is null)
+            if (backgroundOffset == offset)
             {
                 return;
             }
 
-            targets.SolidTiles?.Dispose();
-            targets.NonSolidTiles?.Dispose();
-            targets.Walls?.Dispose();
-            targets.Water?.Dispose();
-            targets.BackWater?.Dispose();
-            targets.Background?.Dispose();
+            targets.Background._position = Vector2.Zero;
+            backgroundOffset = offset;
+        }
+
+        public void Unbind()
+        {
+            var ex = default(Exception?);
+            while (boundCaches > 0)
+            {
+                try
+                {
+                    caches[--boundCaches].Swap();
+                }
+                catch (Exception e)
+                {
+                    ex ??= e;
+                }
+            }
+
+            if (ex is not null)
+            {
+                ExceptionDispatchInfo.Throw(ex);
+            }
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                foreach (var cache in caches)
+                {
+                    (cache as IDisposable)?.Dispose();
+                }
+            }
+            finally
+            {
+                if (!borrowedLayers)
+                {
+                    targets.SolidTiles?.Dispose();
+                    targets.NonSolidTiles?.Dispose();
+                    targets.Walls?.Dispose();
+                    targets.Water?.Dispose();
+                    targets.BackWater?.Dispose();
+                    targets.Background?.Dispose();
+                }
+            }
         }
     }
 
     private static readonly List<ChunkLayers> gameplay_layers = [];
+    private static readonly List<Func<ChunkCacheInfo, IChunkCache?>> cache_factories = [];
+
+    public static void RegisterChunkCache(Func<ChunkCacheInfo, IChunkCache?> create)
+    {
+        cache_factories.Add(create);
+    }
 
     private static ChunkLayers GetChunkLayers(Point viewport, int index)
     {
@@ -179,7 +233,7 @@ partial class ChunkedWorldRenderer
         {
             var borrowForFirstChunk = index == 0 && LayerTargets.Current.Matches(size);
             {
-                gameplay_layers.Add(new ChunkLayers(size, borrowForFirstChunk));
+                gameplay_layers.Add(new ChunkLayers(new ChunkCacheInfo(index, size, borrowForFirstChunk)));
             }
         }
 
@@ -203,8 +257,9 @@ partial class ChunkedWorldRenderer
     {
         while (gameplay_layers.Count > count)
         {
-            gameplay_layers[^1].Dispose();
+            var layers = gameplay_layers[^1];
             gameplay_layers.RemoveAt(gameplay_layers.Count - 1);
+            layers.Dispose();
         }
     }
 }

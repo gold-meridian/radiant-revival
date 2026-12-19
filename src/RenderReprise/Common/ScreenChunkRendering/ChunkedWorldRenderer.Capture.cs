@@ -1,10 +1,8 @@
 ﻿using System;
-using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using MonoMod.Cil;
 using Terraria;
-using Terraria.DataStructures;
 using Terraria.GameContent;
 using Terraria.GameContent.Shaders;
 using Terraria.GameInput;
@@ -33,7 +31,6 @@ partial class ChunkedWorldRenderer
 
         public Point Size => new(area.Width * 16, area.Height * 16);
 
-        // TODO: Let mods add to this/make an API.
         private readonly Vector2 screenPosition = Main.screenPosition;
         private readonly Point screenSize = Main.ScreenSize;
         private readonly SpriteViewMatrix gameViewMatrix = Main.GameViewMatrix;
@@ -50,7 +47,7 @@ partial class ChunkedWorldRenderer
         private readonly float[] bgAlphaFarBackLayer = Main.bgAlphaFarBackLayer;
         private readonly float[] liquidAlpha = Main.liquidAlpha;
         private readonly bool multiChunkCapture = ScreenShaderData.MultiChunkCapture;
-        private readonly WaterShaderData waterShaderData = (WaterShaderData)Filters.Scene["WaterDistortion"].GetShader();
+        private readonly WaterShaderData? waterShaderData = Filters.Scene["WaterDistortion"]?.GetShader() as WaterShaderData;
         private readonly RenderTarget2D? finalScreenTarget = Main.finalScreenTarget;
         private readonly RenderTargetUsage renderTargetUsage = output.RenderTargetUsage;
         private readonly int renderCount = Main.renderCount;
@@ -65,14 +62,21 @@ partial class ChunkedWorldRenderer
         private readonly bool hadInteractableObject = Main.HasInteractableObjectThatIsNotATile;
         private readonly float globalBrightness = Lighting.GlobalBrightness;
 
-        private bool drawRipples;
+        private bool? drawRipples;
 
         public void Setup()
         {
-            drawRipples = waterShaderData.DrawRipples;
+            if (waterShaderData is not null)
+            {
+                drawRipples = waterShaderData.DrawRipples;
+                waterShaderData.DrawRipples = settings.CameraSpaceEffects;
+            }
 
-            PrepareCaptureLighting();
-            waterShaderData.DrawRipples = settings.CameraSpaceEffects;
+            if (LightingEngine.TryGetCurrentEngine(out var engine))
+            {
+                Lighting._activeEngine = engine.CreateCaptureEngine() ?? activeEngine;
+            }
+
             ScreenShaderData.MultiChunkCapture = area != settings.Area || Size.X > screenSize.X || Size.Y > screenSize.Y;
             Main.ForegroundSunlightEffects = settings.CameraSpaceEffects;
             Main.mapFullscreen = false;
@@ -86,7 +90,7 @@ partial class ChunkedWorldRenderer
             Main.bgStyle = settings.Biome.BackgroundIndex;
             Main.instance.UpdateBGVisibility_BackLayer(Main.bgStyle, 1f);
             Main.instance.UpdateBGVisibility_FrontLayer(Main.bgStyle, 1f);
-            Main.SceneMetrics.HolyTileCount = Main.bgStyle == 6 ? SceneMetrics.HallowTileMax : 0;
+            Main.SceneMetrics.HolyTileCount = Main.bgStyle == CaptureBiome.Styles.Hallow.BackgroundIndex ? SceneMetrics.HallowTileMax : 0;
             Main.waterStyle = settings.Biome.WaterStyle;
             Main.liquidAlpha = new float[liquidAlpha.Length];
             Main.liquidAlpha[Main.waterStyle] = 1f;
@@ -113,37 +117,6 @@ partial class ChunkedWorldRenderer
                     waterfallTexture = waterfallManager.waterfallTexture,
                 };
                 Main.instance.waterfallManager.FindWaterfalls(forced: true);
-            }
-        }
-
-        private void PrepareCaptureLighting()
-        {
-            // Need to reinitialize the lighting engine because snapshots can
-            // occur off-screen and lighting needs to be recalculated.
-            // TODO: Turn into an extended engine hook (or investigate using
-            //       Lighting.Initialize again).
-
-            if (activeEngine is LightingEngine engine)
-            {
-                Lighting._activeEngine = new LightingEngine
-                {
-                    _perFrameLights = [.. engine._perFrameLights],
-                    _oldPerFrameLights = [.. engine._oldPerFrameLights],
-                    _perFrameLightSwapUpdateCount = engine._perFrameLightSwapUpdateCount,
-                };
-            }
-            else if (activeEngine is LegacyLighting legacy)
-            {
-                var copy = new LegacyLighting(Main.Camera)
-                {
-                    Mode = legacy.Mode,
-                    _tempLights = new Dictionary<Point16, LegacyLighting.ColorTriplet>(legacy._tempLights),
-                };
-                {
-                    copy.Rebuild();
-                }
-                Lighting._activeEngine = copy;
-                Main.renderCount = 99;
             }
         }
 
@@ -215,31 +188,37 @@ partial class ChunkedWorldRenderer
             Lighting._activeEngine = activeEngine;
             Lighting.GlobalBrightness = globalBrightness;
 
-            // DrawTick immediately returns to real gameplay endering with the
+            // DrawTick immediately returns to real gameplay rendering with the
             // camera's layer contents so we need to invaliate them.
             InvalidateLayers();
 
             ScreenShaderData.MultiChunkCapture = multiChunkCapture;
-            waterShaderData.DrawRipples = drawRipples;
+            if (waterShaderData is not null && drawRipples.HasValue)
+            {
+                waterShaderData.DrawRipples = drawRipples.Value;
+            }
+
             PlayerInput.SetZoom_Unscaled();
         }
     }
 
     private static void ApplyCaptureHooks()
     {
+        RegisterCaptureState(static () => Lighting.OffScreenTiles, static value => Lighting.OffScreenTiles = value);
+
         IL_Main.DrawCapture += DrawCapture_UseWorldPass;
         IL_Main.DoDraw_WallsTilesNPCs += DoDraw_WallsTilesNPCs_RespectCaptureSettings;
 
         On_Main.DrawBackgroundBlackFill += (orig, self) =>
         {
-            if (capture is not { Settings.CaptureBackground: false })
+            if (CurrentCapture is not { CaptureBackground: false })
             {
                 orig(self);
             }
         };
 
-        On_Main.CalculateWaterStyle += (orig, ignoreFountains) => capture?.Settings.Biome.WaterStyle ?? orig(ignoreFountains);
-        On_Main.GetPreferredBGStyleForPlayer += orig => capture?.Settings.Biome.BackgroundIndex ?? orig();
+        On_Main.CalculateWaterStyle += (orig, ignoreFountains) => CurrentCapture?.Biome.WaterStyle ?? orig(ignoreFountains);
+        On_Main.GetPreferredBGStyleForPlayer += orig => CurrentCapture?.Biome.BackgroundIndex ?? orig();
     }
 
     // Hijack through an IL edit so detours still run since those should be fine
@@ -262,16 +241,18 @@ partial class ChunkedWorldRenderer
 
     private static void DrawCameraView(Main self, Rectangle area, CaptureSettings settings, CaptureCamera camera)
     {
-        using var state = new CameraCapture(area, settings, camera._frameBuffer);
-        capture = state;
         try
         {
+            using var state = new CameraCapture(area, settings, camera._frameBuffer);
+            capture = state;
+            capture_state.Save();
             state.Setup();
             self.DoDraw(frameTime ?? new GameTime());
         }
         finally
         {
             capture = null;
+            capture_state.Finish(restore: true);
         }
     }
 }

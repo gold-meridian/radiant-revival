@@ -4,7 +4,7 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.Graphics.Light;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 /// <summary>
 ///     A lightweight view into the light map export of an
@@ -92,6 +92,8 @@ partial class LightingEngine
     [OnLoad]
     private static void ApplyExportHooks()
     {
+        ChunkedWorldRenderer.RegisterCaptureState(static () => EngineExport, static value => EngineExport = value);
+
         IL_Lighting.LightTiles += il =>
         {
             var c = new ILCursor(il);
