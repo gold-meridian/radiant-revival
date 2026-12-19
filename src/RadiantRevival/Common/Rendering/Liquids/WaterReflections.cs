@@ -135,29 +135,28 @@ public static partial class WaterReflections
 
     private static RenderTargetLease ProcessSdf(Texture2D texture, bool invert, Vector2[] offsets)
     {
-        var a = RenderTargetPool.Shared.Rent(
-            Main.instance.GraphicsDevice,
-            texture.Width,
-            texture.Height,
-            RenderTargetDescriptor.Default with
-            {
-                Format = SurfaceFormat.Vector2,
-            }
-        );
-        using var b = RenderTargetPool.Shared.Rent(
-            Main.instance.GraphicsDevice,
-            texture.Width,
-            texture.Height,
-            RenderTargetDescriptor.Default with
-            {
-                Format = SurfaceFormat.Vector2,
-            }
-        );
+        var device = Main.instance.GraphicsDevice;
+        var descriptor = RenderTargetDescriptor.Default with
+        {
+            Format = SurfaceFormat.Vector2,
+        };
+
+        var output = RenderTargetPool.Shared.Rent(device, texture.Width, texture.Height, descriptor);
+        using var scratch = RenderTargetPool.Shared.Rent(device, texture.Width, texture.Height, descriptor);
+
+        var maxDistance = int.Max(texture.Width, texture.Height) - 1;
+        var maxExponent = int.Log2(maxDistance);
+        var firstJump = 1 << maxExponent;
+        var passCount = maxExponent + 1;
+
+        var (readTarget, writeTarget) = passCount % 2 == 0
+            ? (output, scratch)
+            : (scratch, output);
 
         using (Main.spriteBatch.Scope())
-        using (a.Scope(clearColor: Color.Transparent))
+        using (readTarget.Scope(clearColor: Color.Transparent))
         {
-            Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone);
+            Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
             {
                 var initializationShader = Data.Instance.SdfInitializationShader;
                 {
@@ -170,15 +169,12 @@ public static partial class WaterReflections
             Main.spriteBatch.End();
         }
 
-        var stepSize = int.Max(texture.Width, texture.Height) / 2;
-        var previousTarget = a;
-        var currentTarget = b;
-        while (stepSize >= 1)
+        for (var stepSize = firstJump; stepSize >= 1; stepSize /= 2)
         {
             using (Main.spriteBatch.Scope())
-            using (currentTarget.Scope(clearColor: Color.Transparent))
+            using (writeTarget.Scope(clearColor: Color.Transparent))
             {
-                Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone);
+                Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
                 {
                     var jumpFloodShader = Data.Instance.JumpFloodShader;
                     {
@@ -189,16 +185,15 @@ public static partial class WaterReflections
                     }
                     jumpFloodShader.Apply();
 
-                    Main.spriteBatch.Draw(previousTarget.Target, Vector2.Zero, Color.White);
+                    Main.spriteBatch.Draw(readTarget.Target, Vector2.Zero, Color.White);
                 }
                 Main.spriteBatch.End();
             }
 
-            stepSize /= 2;
-            (previousTarget, currentTarget) = (currentTarget, previousTarget);
+            (readTarget, writeTarget) = (writeTarget, readTarget);
         }
 
-        return a;
+        return output;
     }
 
     [ScreenFilter(EffectPriority.VeryLow)]
