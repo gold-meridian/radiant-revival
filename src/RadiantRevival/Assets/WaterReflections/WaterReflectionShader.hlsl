@@ -67,7 +67,7 @@ float2 CalculateParallaxedReflectionUv(float2 uv)
     float2 baseOrigin = float2(0.5, CalculateLineY(uv));
     float2 result = CalculateReflectedUv(uv, baseOrigin);
     
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 8; i++)
     {
         float depth = tex2D(intimidatingDepthBuffer, result).x;
         float parallax = CalculateParallax(depth);
