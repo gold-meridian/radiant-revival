@@ -77,7 +77,7 @@ public static class AtmosphereCloudRenderingSystem
     ///     This value will always be one if it is night
     ///     time.
     /// </remarks>
-    public static float LowSun => 1f - Utils.GetLerpValue(0f, 0.2f, DayProgress, true) * Utils.GetLerpValue(1f, 0.8f, DayProgress, true);
+    public static float LowSun => 1f - Utils.GetLerpValue(0.05f, 0.19f, DayProgress, true) * Utils.GetLerpValue(0.95f, 0.81f, DayProgress, true);
 
     /// <summary>
     ///     A 0-1 value that dictates how much moonglow should
@@ -227,7 +227,7 @@ public static class AtmosphereCloudRenderingSystem
         // So, if it's night time, this background is the one
         // responsible for the clouds instead.
         if (!Main.dayTime)
-            AtmosphereCloudRenderingSystem.RenderCloudsToBackground(Profile);
+            RenderCloudsToBackground(Profile);
 
         Main.spriteBatch.Restart(ss);
 
@@ -300,10 +300,10 @@ public static class AtmosphereCloudRenderingSystem
 
         return new SkyProfile(snowBiome, corruptionBiome, crimsonBiome, hallowBiome, graveyardBiome, mushroomBiome, eclipse)
         {
-            AtmosphereSaturationBoost = 0.2f,
+            AtmosphereSaturationBoost = 0.65f,
             CloudSaturationFactor = 0.5f,
             ColorWavelengthsNanometers = new Vector3(690f, 550f, 440f),
-            LowSunTintColor = new Color(255, 25, 15),
+            LowSunTintColor = new Color(163, 12, 41),
             CloudRainColorTint = new Vector3(0.5f, 0.58f, 0.7f),
             LowSunColorExaggerationFunction = LowSunColorExaggerationFunction
         };
@@ -400,7 +400,8 @@ public static class AtmosphereCloudRenderingSystem
 
                 var viewportArea = new Rectangle(0, 0, Graphics.Device.Viewport.Width, Graphics.Device.Viewport.Height);
 
-                var s = 1f + profile.AtmosphereSaturationBoost;
+                var lowSunSaturationBoost = DayProgress >= 0.5f ? 32f : 6f;
+                var s = 1f + profile.AtmosphereSaturationBoost * (1f + float.Pow(LowSun, 0.77f) * lowSunSaturationBoost);
                 var inverseS = 1f - s;
                 var luminanceVector = new Vector3(0.3f, 0.6f, 0.1f);
                 var r = Vector3.One * luminanceVector.X * inverseS + Vector3.UnitX * s;
@@ -434,7 +435,7 @@ public static class AtmosphereCloudRenderingSystem
                 shader.Parameters.screenSize = FixedScreenSize;
                 shader.Parameters.worldSize = new Vector3(Main.maxTilesX, Main.maxTilesY, depth) * 16f;
                 shader.Parameters.radii = shader.Parameters.worldSize * new Vector3(25.2f, 1f, 1f) * 0.5f;
-                shader.Parameters.sunlightFactor = new Vector3(1f + LowSun * 0.4f, 0.9f - LowSun * 0.65f, 1f + LowSun * 0.6f) * CalculateBiomeColorInfluence();
+                shader.Parameters.sunlightFactor = new Vector3(1f + LowSun * 0.4f, 0.9f - LowSun * 0.49f, 1f - LowSun * 0.36f) * CalculateBiomeColorInfluence();
                 shader.Parameters.sunPosition = new Vector3(sunMoonWorldPosition, 3300f);
                 shader.Parameters.scatterCoefficients = CalculateRayleighScatterCoefficients(wavelengthMeters, 1.00037f);
                 shader.Parameters.saturationBoostMatrix = saturationMatrix;
@@ -530,15 +531,19 @@ public static class AtmosphereCloudRenderingSystem
 
     private static void ModifySunlightColor(SystemLoader.DelegateModifySunLightColor orig, ref Color tileLightColor, ref Color backgroundColor)
     {
-        var darkeningBump = Utils.GetLerpValue(0f, 0.13f, DayProgress, true) * Utils.GetLerpValue(1f, 0.87f, DayProgress, true);
-        var darkeningFactor = MathF.Pow(darkeningBump, 0.8f);
-        var eveningColorBias = LowSun * MathHelper.Lerp(1f, 0.2f, RainInterpolant) * 0.85f;
+        var darkeningBump = Utils.GetLerpValue(0f, 0.12f, DayProgress, true) * Utils.GetLerpValue(1f, 0.88f, DayProgress, true);
+        var dawnProgress = Utils.GetLerpValue(0f, 0.16f, DayProgress);
+        var darkeningFactor = MathF.Pow(darkeningBump, 1.4f);
+        var lowSunColorBias = MathF.Pow(LowSun, 0.8f) * MathHelper.Lerp(1f, 0.2f, RainInterpolant) * 0.97f;
         var nightColor = Color.Lerp(Color.Black, Color.White, MoonlightGlowInterpolant);
 
-        backgroundColor = Color.Lerp(backgroundColor, Profile.LowSunTintColor, eveningColorBias);
+        var localLowSunTint = Profile.LowSunTintColor;
+        localLowSunTint.B += (byte)((1f - dawnProgress) * 56f);
+
+        backgroundColor = Color.Lerp(backgroundColor, localLowSunTint, lowSunColorBias);
         backgroundColor = Color.Lerp(backgroundColor, nightColor, 1f - darkeningFactor);
 
-        tileLightColor = Color.Lerp(tileLightColor, Profile.LowSunTintColor, eveningColorBias);
+        tileLightColor = Color.Lerp(tileLightColor, localLowSunTint, lowSunColorBias);
         tileLightColor = Color.Lerp(tileLightColor, nightColor, 1f - darkeningFactor);
 
         orig(ref backgroundColor, ref tileLightColor);

@@ -1,0 +1,261 @@
+﻿using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
+using RadiantRevival.Core;
+using Terraria;
+using Terraria.GameContent.Shaders;
+using Terraria.Graphics.Effects;
+using Terraria.ModLoader;
+
+namespace RadiantRevival.Common.Rendering.Liquids;
+
+public static class WaterReflections
+{
+    private sealed class Data : IStatic<Data>
+    {
+        public required WrapperShaderData<Assets.WaterReflections.WaterReflectionShader.Parameters> ReflectionsShader { get; init; }
+
+        public required WrapperShaderData<Assets.WaterReflections.SDFInitializationShader.Parameters> SdfInitializationShader { get; init; }
+
+        public required WrapperShaderData<Assets.WaterReflections.SDFJumpFloodShader.Parameters> JumpFloodShader { get; init; }
+
+        public static Data LoadData(Mod mod)
+        {
+            return Main.RunOnMainThread(
+                () => new Data
+                {
+                    ReflectionsShader = Assets.WaterReflections.WaterReflectionShader.CreateAutoloadPass(),
+                    SdfInitializationShader = Assets.WaterReflections.SDFInitializationShader.CreateAutoloadPass(),
+                    JumpFloodShader = Assets.WaterReflections.SDFJumpFloodShader.CreateAutoloadPass()
+                }
+            ).GetAwaiter().GetResult();
+        }
+
+        public static void UnloadData(Data data)
+        {
+        }
+    }
+
+    /// <summary>
+    ///     An ever-incrementing timer that updates
+    ///     in step with the wind speed.
+    /// </summary>
+    public static float SurfaceTurbulenceTimer
+    {
+        get;
+        set;
+    }
+
+    /// <summary>
+    ///     The settings that dictate the behavior and look of
+    ///     the reflections.
+    /// </summary>
+    public static WaterReflectionsSettings Settings
+    {
+        get;
+        set;
+    } = CreateDefaultSettings();
+
+    /// <summary>
+    ///     How much the effects of wind should taper due
+    ///     to the camera being underground.
+    /// </summary>
+    public static float UndergroundTaper => Utils.GetLerpValue(60f, 0f, Main.screenPosition.Y / 16f - (float)Main.worldSurface, true);
+
+    [OnLoad]
+    internal static void Load()
+    {
+        Filters.Scene["WaterDistortion"]._priority = EffectPriority.VeryLow;
+        MonoModHooks.Modify(typeof(WaterStylesLoader).GetMethod(nameof(WaterStylesLoader.LightColorMultiplier)), ModifyLiquidLightDecayWrapper);
+        On_Main.DrawSurfaceBG_GetLayerYOffset += (orig, self, bgTextureIndex) =>
+        {
+            var verticalOffset = orig(self, bgTextureIndex);
+
+            // Shove the ocean backgrounds down a bit to
+            // make the horizon look nicer with the reflections.
+            if (bgTextureIndex == Main.oceanBG)
+                verticalOffset += 150;
+
+            return verticalOffset;
+        };
+    }
+
+    [ModSystemHooks.PostUpdateNPCs]
+    internal static void Update()
+    {
+        var windSpeedTaper = float.Lerp(0.16f, 1f, UndergroundTaper);
+        SurfaceTurbulenceTimer -= Main.windSpeedCurrent * Settings.SurfaceWindTurbulenceSpeed * windSpeedTaper;
+    }
+
+    private static WaterReflectionsSettings CreateDefaultSettings()
+    {
+        return new WaterReflectionsSettings()
+        {
+            PerspectiveWarpIntensity = 0.54f,
+            MaxReflectionIntensity = 0.26f,
+            SurfaceWindTurbulenceIntensity = 24f,
+            SurfaceWindTurbulenceSpeed = 0.196f,
+            WaterLightDecayUndoing = 0.67f,
+            ReflectionVerticalScrunchingFactor = 1.24f,
+            ReflectionLightSharpnessFactor = 0.1f
+        };
+    }
+
+    private static void ModifyLiquidLightDecayWrapper(ILContext il)
+    {
+        var c = new ILCursor(il);
+
+        c.Emit(OpCodes.Ldarg_1);
+        c.Emit(OpCodes.Ldarga, 2);
+
+        // These are passed into LightColorMultiplier as
+        // ref parameters already, and so using ldarga opcodes
+        // here would be incorrect, as that'd be analogous
+        // to providing a pointer to the pointer
+        // arguments.
+        c.Emit(OpCodes.Ldarg, 3);
+        c.Emit(OpCodes.Ldarg, 4);
+        c.Emit(OpCodes.Ldarg, 5);
+
+        c.EmitDelegate(ModifyLiquidLightDecay);
+    }
+
+    private static void ModifyLiquidLightDecay(int style, ref float decayFactor, ref float r, ref float g, ref float b)
+    {
+        var undoingInterpolant = float.Clamp(Settings.WaterLightDecayUndoing, 0f, 1f);
+        r = float.Lerp(r, 1f, undoingInterpolant);
+        g = float.Lerp(g, 1f, undoingInterpolant);
+        b = float.Lerp(b, 1f, undoingInterpolant);
+    }
+
+    private static RenderTargetLease ProcessSdf(Texture2D texture, bool invert, Vector2[] offsets)
+    {
+        var a = RenderTargetPool.Shared.Rent(Main.instance.GraphicsDevice, texture.Width, texture.Height, RenderTargetDescriptor.Default with
+        {
+            Format = SurfaceFormat.Vector2
+        });
+        using var b = RenderTargetPool.Shared.Rent(Main.instance.GraphicsDevice, texture.Width, texture.Height, RenderTargetDescriptor.Default with
+        {
+            Format = SurfaceFormat.Vector2
+        });
+
+        using (Main.spriteBatch.Scope())
+        using (a.Scope(clearColor: Color.Transparent))
+        {
+            Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone);
+
+            var initializationShader = Data.Instance.SdfInitializationShader;
+            initializationShader.Parameters.invert = invert;
+            initializationShader.Apply();
+
+            Main.spriteBatch.Draw(texture, Vector2.Zero, Color.White);
+            Main.spriteBatch.End();
+        }
+
+        var stepSize = int.Max(texture.Width, texture.Height) / 2;
+        var previousTarget = a;
+        var currentTarget = b;
+        while (stepSize >= 1)
+        {
+            using (Main.spriteBatch.Scope())
+            using (currentTarget.Scope(clearColor: Color.Transparent))
+            {
+                Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone);
+
+                var jumpFloodShader = Data.Instance.JumpFloodShader;
+                jumpFloodShader.Parameters.stepSize = stepSize;
+                jumpFloodShader.Parameters.originalTextureSize = texture.Size();
+                jumpFloodShader.Parameters.offsets = offsets;
+                jumpFloodShader.Parameters.offsetCount = jumpFloodShader.Parameters.offsets.Length;
+                jumpFloodShader.Apply();
+
+                Main.spriteBatch.Draw(previousTarget.Target, Vector2.Zero, Color.White);
+
+                Main.spriteBatch.End();
+            }
+
+            stepSize /= 2;
+            (previousTarget, currentTarget) = (currentTarget, previousTarget);
+        }
+
+        return a;
+    }
+
+    [ScreenFilter(EffectPriority.VeryLow)]
+    internal static bool ApplyShader(SpriteBatch sb, GraphicsDevice device, RenderTarget2D screen, RenderTarget2D screenSwap, Color color)
+    {
+        if (Main.gameMenu)
+            return false;
+
+        using var waterMask = ScreenspaceTargetProvider.Shared.Create(device);
+        using (waterMask.Scope(clearColor: Color.Transparent))
+        {
+            var waterMaskOffset = Main.waterTarget.Position - Main.screenPosition;
+
+            sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, Main.GameViewMatrix.TransformationMatrix);
+            sb.Draw(Main.waterTarget.Texture, waterMaskOffset, Color.White);
+            sb.End();
+        }
+
+        using var waterSdf = ProcessSdf(waterMask.Target, true,
+        [
+            -Vector2.UnitY
+        ]);
+
+        using (screenSwap.Scope(clearColor: Color.Transparent))
+        {
+            sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
+
+            var shader = Data.Instance.ReflectionsShader;
+            shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
+            shader.Parameters.screenSize = screen.Size();
+            shader.Parameters.screenPosition = Main.screenPosition;
+            shader.Parameters.horizonLineY = 0.5f + 0.0281f / Main.GameViewMatrix.Zoom.Y;
+            shader.Parameters.perspectiveWarpIntensity = float.Clamp(Settings.PerspectiveWarpIntensity, 0f, 1f);
+            shader.Parameters.maxReflectionIntensity = float.Clamp(Settings.MaxReflectionIntensity, 0f, 1f);
+            shader.Parameters.surfaceTurbulence = float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceIntensity * UndergroundTaper;
+
+            shader.Parameters.surfaceTurbulenceTime = SurfaceTurbulenceTimer;
+            shader.Parameters.reflectionVerticalScrunchingFactor = Settings.ReflectionVerticalScrunchingFactor;
+            shader.Parameters.reflectionLightSharpnessFactor = Settings.ReflectionLightSharpnessFactor;
+            shader.Parameters.waterSceneOffset = Main.waterTarget.Position - Main.screenPosition + Vector2.One * Main.offScreenRange;
+            shader.Parameters.waterMask = new HlslSampler2D
+            {
+                Texture = waterMask.Target,
+                Sampler = SamplerState.PointClamp
+            };
+            shader.Parameters.waterMaskSdf = new HlslSampler2D
+            {
+                Texture = waterSdf.Target,
+                Sampler = SamplerState.LinearClamp
+            };
+            shader.Parameters.intimidatingDepthBuffer = new HlslSampler2D
+            {
+                Texture = FakeDepthBufferSystem.DepthBuffer.Target,
+                Sampler = SamplerState.PointClamp
+            };
+            shader.Parameters.noiseTexture = new HlslSampler2D
+            {
+                Texture = Assets.Noise.PerlinNoise.Asset.Value,
+                Sampler = SamplerState.LinearWrap
+            };
+            shader.Parameters.waterDistortionTexture = new HlslSampler2D
+            {
+                Texture = WaterShaderData.Instance._distortionTarget,
+                Sampler = SamplerState.LinearClamp
+            };
+            shader.Parameters.liquidTypeMask = new HlslSampler2D
+            {
+                Texture = LiquidTypeTargetManager.TargetLease.Target,
+                Sampler = SamplerState.PointWrap
+            };
+            shader.Apply();
+
+            sb.Draw(screen, Vector2.Zero, color);
+            sb.End();
+        }
+
+        return true;
+    }
+}

@@ -210,9 +210,12 @@ public static class CustomSnow
     private static void Load()
     {
         On_Main.DoDraw_WallsTilesNPCs += RenderBackground;
-        On_Main.DrawDust += RenderForeground;
         On_Main.snowing += CreateSnowParticles;
+        Main.OnPostDraw += RenderForeground;
     }
+
+    [OnUnload]
+    private static void Unload() => Main.OnPostDraw -= RenderForeground;
 
     private static void CreateSnowParticles(On_Main.orig_snowing orig)
     {
@@ -433,7 +436,7 @@ public static class CustomSnow
             Texture = Data.Instance.SnowflakePositionTarget.Target,
             Sampler = SamplerState.LinearClamp
         };
-        shader.Parameters.reflectivityInterpolant = skyOpacity * 4f;
+        shader.Parameters.reflectivityInterpolant = skyOpacity * 0.74f;
         shader.Parameters.renderOnlyForeground = foreground;
         shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
         shader.Apply();
@@ -461,9 +464,11 @@ public static class CustomSnow
         orig(self);
     }
 
-    private static void RenderForeground(On_Main.orig_DrawDust orig, Main self)
+    private static void RenderForeground(GameTime _)
     {
-        orig(self);
+        if (Main.gamePaused || Main.mapFullscreen)
+            return;
+
         Render(true);
     }
 }
