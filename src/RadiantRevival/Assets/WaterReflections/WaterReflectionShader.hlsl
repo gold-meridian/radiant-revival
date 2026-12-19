@@ -38,8 +38,11 @@ float CalculateLineY(float2 uv)
     float2 seed = 0;
     float opacitySum = 0;
     float2 h = 0.004;
+    
+    [unroll]
     for (int x = -2; x <= 2; x++)
     {
+        [unroll]
         for (int y = -2; y <= 2; y++)
         {
             float2 localUv = uv + float2(x, y) * h;
@@ -66,7 +69,9 @@ float2 CalculateParallaxedReflectionUv(float2 uv)
     // secondly where they'll end up being.
     float2 baseOrigin = float2(0.5, CalculateLineY(uv));
     float2 result = CalculateReflectedUv(uv, baseOrigin);
+    float2 baseResult = result;
     
+    [unroll(8)]
     for (int i = 0; i < 8; i++)
     {
         float depth = tex2D(intimidatingDepthBuffer, result).x;
@@ -76,13 +81,13 @@ float2 CalculateParallaxedReflectionUv(float2 uv)
         // messing with the line in far zoom-out
         // contexts.
         parallax *= smoothstep(1, 0.5, 1 / zoom.y);
-
+        
         float2 adjustedOrigin = baseOrigin;
         adjustedOrigin.y = lerp(baseOrigin.y, horizonLineY, parallax);
         
         result = CalculateReflectedUv(uv, adjustedOrigin);
     }
-
+    
     return result;
 }
 
@@ -98,8 +103,8 @@ float2 CalculateWaterTurbulenceDistortion(float2 uv)
     offset.x += softWave * 0.0024;
     
     // Apply a bit of noise-based turbulence.
-    float noise = tex2D(noiseTexture, worldStableUv * 8 + surfaceTurbulenceTime * float2(0.04, 0.03));
-    noise = tex2D(noiseTexture, worldStableUv * 6 + surfaceTurbulenceTime * float2(0.05, -0.024) + noise * 0.2);
+    float noise = tex2D(noiseTexture, worldStableUv * 8 + surfaceTurbulenceTime * float2(0.04, 0.03)).x;
+    noise = tex2D(noiseTexture, worldStableUv * 6 + surfaceTurbulenceTime * float2(0.05, -0.024) + noise * 0.2).x;
     float2 surfaceTurbulenceOffset = noise.xx * surfaceTurbulence * float2(2, 1) / screenSize;
     offset += surfaceTurbulenceOffset * smoothstep(0, 0.03, waterDepth);
     
@@ -154,6 +159,13 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     // match.
     float2 reflectionOrigin = float2(0.5, CalculateLineY(uv));
     float2 reflectedUv = CalculateParallaxedReflectionUv(offsetUv);
+    
+    if (tex2D(waterMask, reflectedUv).a > 0)
+    {
+        float originDistance = distance(reflectedUv.y, reflectionOrigin.y);
+        reflectedUv.y = reflectionOrigin.y - originDistance;
+    }
+    
     bool applyReflections = uv.y > reflectionOrigin.y;
     
     float reflectionInterpolant = smoothstep(0, 0.01, maskOpacity) * maxReflectionIntensity;
@@ -191,7 +203,7 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     
     float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor * edgeTaper);
     result = lerp(result, ApplyPostProcessing(result, shimmer), maskOpacity > 0);
-        
+
     return result;
 }
 
