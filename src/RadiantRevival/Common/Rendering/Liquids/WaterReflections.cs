@@ -6,12 +6,14 @@ using RadiantRevival.Core;
 using RenderReprise.Common;
 using Terraria;
 using Terraria.GameContent.Shaders;
+using Terraria.Graphics.Capture;
 using Terraria.Graphics.Effects;
+using Terraria.Graphics.Shaders;
 using Terraria.ModLoader;
 
 namespace RadiantRevival.Common.Rendering.Liquids;
 
-public static class WaterReflections
+public static partial class WaterReflections
 {
     private sealed class Data : IStatic<Data>
     {
@@ -226,8 +228,43 @@ public static class WaterReflections
             sb.End();
         }
 
-        using var waterSdf = ProcessSdf(
+        var depthMask = FakeDepthBufferSystem.DepthBuffer.Target;
+        var typeMask = LiquidTypeTargetManager.TargetLease.Target;
+        if (ScreenShaderData.MultiChunkCapture
+         && ChunkedWorldRenderer.CurrentCapture is { UseScaling: true } settings
+         && CaptureManager.Instance._camera is { } camera && camera._activeSettings == settings)
+        {
+            capture ??= new ReflectionCapture(camera);
+            capture.CollectMasks(waterMask.Target, depthMask, typeMask);
+            return false;
+        }
+
+        DrawReflections(
+            screen,
+            screenSwap,
             waterMask.Target,
+            ChunkedWorldRenderer.GetCompositeLayer(depthMask) ?? depthMask,
+            typeMask,
+            Main.screenPosition,
+            Main.GameViewMatrix.RenderZoom
+        );
+        return true;
+    }
+
+    private static void DrawReflections(
+        Texture2D screen,
+        RenderTarget2D screenSwap,
+        Texture2D waterMask,
+        Texture2D depth,
+        Texture2D types,
+        Vector2 position,
+        Vector2 zoom,
+        bool snapshot = false
+    )
+    {
+        var sb = Main.spriteBatch;
+        using var waterSdf = ProcessSdf(
+            waterMask,
             true,
             [
                 -Vector2.UnitY,
@@ -239,10 +276,10 @@ public static class WaterReflections
             sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
 
             var shader = Data.Instance.ReflectionsShader;
-            shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
+            shader.Parameters.zoom = zoom;
             shader.Parameters.screenSize = screen.Size();
-            shader.Parameters.screenPosition = Main.screenPosition;
-            shader.Parameters.horizonLineY = 0.5f + 0.0281f / Main.GameViewMatrix.Zoom.Y;
+            shader.Parameters.screenPosition = position;
+            shader.Parameters.horizonLineY = 0.5f + 0.0281f / zoom.Y;
             shader.Parameters.perspectiveWarpIntensity = float.Clamp(Settings.PerspectiveWarpIntensity, 0f, 1f);
             shader.Parameters.maxReflectionIntensity = float.Clamp(Settings.MaxReflectionIntensity, 0f, 1f);
             shader.Parameters.surfaceTurbulence = float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceIntensity * UndergroundTaper;
@@ -252,7 +289,7 @@ public static class WaterReflections
             shader.Parameters.reflectionLightSharpnessFactor = Settings.ReflectionLightSharpnessFactor;
             shader.Parameters.waterMask = new HlslSampler2D
             {
-                Texture = waterMask.Target,
+                Texture = waterMask,
                 Sampler = SamplerState.PointClamp,
             };
             shader.Parameters.waterMaskSdf = new HlslSampler2D
@@ -262,7 +299,7 @@ public static class WaterReflections
             };
             shader.Parameters.intimidatingDepthBuffer = new HlslSampler2D
             {
-                Texture = ChunkedWorldRenderer.GetCompositeLayer(FakeDepthBufferSystem.DepthBuffer.Target) ?? FakeDepthBufferSystem.DepthBuffer.Target,
+                Texture = depth,
                 Sampler = SamplerState.PointClamp,
             };
             shader.Parameters.noiseTexture = new HlslSampler2D
@@ -272,20 +309,18 @@ public static class WaterReflections
             };
             shader.Parameters.waterDistortionTexture = new HlslSampler2D
             {
-                Texture = WaterShaderData.Instance._distortionTarget,
+                Texture = !snapshot && WaterShaderData.Instance.DrawRipples ? WaterShaderData.Instance._distortionTarget : WaterShaderData.Instance._noDistortionTexture,
                 Sampler = SamplerState.LinearClamp,
             };
             shader.Parameters.liquidTypeMask = new HlslSampler2D
             {
-                Texture = LiquidTypeTargetManager.TargetLease.Target,
+                Texture = types,
                 Sampler = SamplerState.PointClamp,
             };
             shader.Apply();
 
-            sb.Draw(screen, Vector2.Zero, color);
+            sb.Draw(screen, Vector2.Zero, Color.White);
             sb.End();
         }
-
-        return true;
     }
 }
