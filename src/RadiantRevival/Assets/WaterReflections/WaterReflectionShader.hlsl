@@ -186,7 +186,10 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     // more obvious in the reflection.
     reflectedColor *= 1 + pow(max(0, brightnessDifference / (0.25 + baseBrightness * 3)), 2.7) * reflectionLightSharpnessFactor;
     
-    float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor);
+    float edgeTaper = smoothstep(0, 0.1, reflectedUv.x) * smoothstep(1, 0.9, reflectedUv.x) *
+                      smoothstep(0, 0.1, reflectedUv.y) * smoothstep(1, 0.9, reflectedUv.y);
+    
+    float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor * edgeTaper);
     result = lerp(result, ApplyPostProcessing(result, shimmer), maskOpacity > 0);
         
     return result;
