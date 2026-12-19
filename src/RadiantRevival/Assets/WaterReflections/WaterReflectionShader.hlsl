@@ -67,10 +67,15 @@ float2 CalculateParallaxedReflectionUv(float2 uv)
     float2 baseOrigin = float2(0.5, CalculateLineY(uv));
     float2 result = CalculateReflectedUv(uv, baseOrigin);
     
-    for (int i = 0; i < 1; i++)
+    for (int i = 0; i < 3; i++)
     {
         float depth = tex2D(intimidatingDepthBuffer, result).x;
         float parallax = CalculateParallax(depth);
+        
+        // Fake hack to try and get around the parallax
+        // messing with the line in far zoom-out
+        // contexts.
+        parallax *= smoothstep(1, 0.5, 1 / zoom.y);
 
         float2 adjustedOrigin = baseOrigin;
         adjustedOrigin.y = lerp(baseOrigin.y, horizonLineY, parallax);
@@ -109,7 +114,7 @@ float2 CalculateWaterTurbulenceDistortion(float2 uv)
     if (tex2D(waterMask, uv + offset).a <= 0)
         return 0;
     
-    return offset;
+    return offset * zoom * 0.56;
 }
 
 float OverlayBlend(float a, float b)
