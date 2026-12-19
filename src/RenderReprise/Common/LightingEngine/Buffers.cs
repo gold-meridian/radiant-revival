@@ -7,25 +7,21 @@ using MonoMod.Cil;
 using Terraria;
 using Terraria.ModLoader;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 partial class LightingEngine
 {
     private sealed class Buffers : IStatic<Buffers>
     {
-        public required RenderTargetLease TileSpaceBuffer { get; init; }
+        public static bool LoadOnMainThread => true;
 
-        public required RenderTargetLease ScreenSpaceBuffer { get; init; }
+        public RenderTargetLease? TileSpaceBuffer { get; set; }
 
-        public static Buffers LoadData(Mod mod)
+        public RenderTargetLease? ScreenSpaceBuffer { get; set; }
+
+        public RenderTargetLease GetTileSpaceBuffer()
         {
-            return Main.RunOnMainThread(
-                () => new Buffers
-                {
-                    TileSpaceBuffer = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetBufferSize),
-                    ScreenSpaceBuffer = ScreenspaceTargetProvider.Shared.Create(Graphics.Device),
-                }
-            ).GetAwaiter().GetResult();
+            return TileSpaceBuffer ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetBufferSize);
 
             static (int, int) GetBufferSize(int width, int height)
             {
@@ -36,15 +32,15 @@ partial class LightingEngine
             }
         }
 
+        public static Buffers LoadData(Mod mod)
+        {
+            return new Buffers();
+        }
+
         public static void UnloadData(Buffers data)
         {
-            Main.RunOnMainThread(
-                () =>
-                {
-                    data.TileSpaceBuffer.Dispose();
-                    data.ScreenSpaceBuffer.Dispose();
-                }
-            );
+            data.TileSpaceBuffer?.Dispose();
+            data.ScreenSpaceBuffer?.Dispose();
         }
     }
 
@@ -54,20 +50,34 @@ partial class LightingEngine
     ///     <br />
     ///     This is to help with rendering of partially-offscreen entities.
     /// </summary>
-    public static int BufferOffscreenTileRange => 1;
+    public static int BufferOffscreenTileRange => 1 + ChunkedWorldRenderer.MaxViewPadding / 16;
 
     /// <summary>
     ///     The light map buffer in tile-space.  This is the canonical buffer,
     ///     where each tile corresponds to a single pixel in a 2-dimensional
     ///     grid.
     /// </summary>
-    public static RenderTargetLease TileSpaceBuffer => Buffers.Instance.TileSpaceBuffer;
+    public static RenderTargetLease TileSpaceBuffer
+    {
+        get
+        {
+            if (Buffers.Instance.TileSpaceBuffer is { } buffer)
+            {
+                return buffer;
+            }
 
-    /// <summary>
-    ///     The light map buffer in screen-space.  This is derived from
-    ///     <see cref="TileSpaceBuffer"/>.  TODO: Make public?
-    /// </summary>
-    private static RenderTargetLease ScreenSpaceBuffer => Buffers.Instance.ScreenSpaceBuffer;
+            buffer = Buffers.Instance.GetTileSpaceBuffer();
+
+            if (!Main.gameMenu)
+            {
+                PopulateTileSpaceBuffer();
+            }
+
+            return buffer;
+        }
+    }
+
+    private static RenderTargetLease ScreenSpaceBuffer => Buffers.Instance.ScreenSpaceBuffer ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device);
 
     private static Color[] colorBuffer = [];
     private static bool debugLightMap;
@@ -85,11 +95,18 @@ partial class LightingEngine
 
             c.GotoNext(x => x.MatchStsfld<Main>(nameof(Main.onlyDrawFancyUI)));
             c.GotoNext(MoveType.After, x => x.MatchCall<Lighting>(nameof(Lighting.LightTiles)));
-            c.EmitDelegate(
-                () =>
+            c.EmitStaticDelegateUnsafe(
+                static () =>
                 {
-                    PopulateBuffers();
-                    TransferBuffers();
+                    if (Buffers.Instance.TileSpaceBuffer is not null || debugLightMap)
+                    {
+                        PopulateTileSpaceBuffer();
+                    }
+
+                    if (debugLightMap)
+                    {
+                        TransferBuffers();
+                    }
                 }
             );
         };
@@ -101,9 +118,9 @@ partial class LightingEngine
         };
     }
 
-    private static unsafe void PopulateBuffers()
+    public static unsafe void PopulateTileSpaceBuffer(bool scaleToView = false)
     {
-        var lightingBuffer = TileSpaceBuffer.Target;
+        var lightingBuffer = Buffers.Instance.GetTileSpaceBuffer().Target;
 
         var bufferSize = lightingBuffer.Width * lightingBuffer.Height;
         if (colorBuffer.Length < bufferSize)
@@ -111,8 +128,11 @@ partial class LightingEngine
             Array.Resize(ref colorBuffer, bufferSize);
         }
 
-        var startX = (int)(Main.screenPosition.X / 16) - BufferOffscreenTileRange;
-        var startY = (int)(Main.screenPosition.Y / 16) - BufferOffscreenTileRange;
+        var step = scaleToView ? Vector2.One / Main.GameViewMatrix.RenderZoom : Vector2.One;
+        var origin = scaleToView ? Main.Camera.ScaledPosition / 16f + step * 0.5f : Main.screenPosition / 16f;
+        {
+            origin -= step * BufferOffscreenTileRange;
+        }
         if (TryGetCurrentEngine(out var engine))
         {
             var export = engine.GetExport();
@@ -121,11 +141,11 @@ partial class LightingEngine
                 lightingBuffer.Width,
                 x =>
                 {
-                    var tileX = startX + x;
+                    var tileX = (int)(origin.X + x * step.X);
 
                     for (var y = 0; y < lightingBuffer.Height; y++)
                     {
-                        var tileY = startY + y;
+                        var tileY = (int)(origin.Y + y * step.Y);
 
                         var color = export.GetColor(tileX, tileY);
                         colorBuffer[y * lightingBuffer.Width + x] = new Color(color);
@@ -144,11 +164,11 @@ partial class LightingEngine
                     lightingBuffer.Width,
                     x =>
                     {
-                        var tileX = startX + x;
+                        var tileX = (int)(origin.X + x * step.X);
 
                         for (var y = 0; y < lightingBuffer.Height; y++)
                         {
-                            var tileY = startY + y;
+                            var tileY = (int)(origin.Y + y * step.Y);
 
                             colorBuffer[y * lightingBuffer.Width + x] = Lighting.GetColor(tileX, tileY);
                         }

@@ -1,10 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.Graphics.Light;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 /// <summary>
 ///     The contract for an advanced lighting engine implementation.
@@ -12,10 +13,20 @@ namespace RadiantRevival.Common;
 public interface IAdvancedLightingEngine
 {
     /// <summary>
+    ///     Whether the lighting engine reads screen dimensions directly and
+    ///     needs the unscaled dimensions of the entire view during preparation.
+    ///     Whether the lighting engine uses screen dimensions directly.  If
+    ///     <see langword="true"/>, the engine needs the unscaled dimensions of
+    ///     the visible screen during preparation.  If <see langword="false"/>,
+    ///     the engine only needs the tile area.
+    /// </summary>
+    bool UsesUnscaledView => true;
+
+    /// <summary>
     ///     Retrieves the export for this engine.
     /// </summary>
     LightingEngineExport GetExport();
-    
+
     /// <summary>
     ///     Overrides the presented lightmap for a frame.
     /// </summary>
@@ -34,6 +45,20 @@ public interface IAdvancedLightingEngine
     ///     An object that, when disposed, undoes the map override.
     /// </remarks>
     IDisposable OverrideLightMapFullbright();
+
+    void PrepareLighting(Rectangle area, bool isCapture)
+    {
+        LightingEngine.PrepareDefaultLighting(area, isCapture);
+    }
+
+    /// <summary>
+    ///     Initializes a cloned engine for a camera snapshot chunk.
+    /// </summary>
+    /// <returns></returns>
+    ILightingEngine? CreateCaptureEngine()
+    {
+        return null;
+    }
 }
 
 /// <summary>
@@ -103,16 +128,25 @@ partial class LightingEngine
         }
 
         // Vanilla engines and weak-referenced modded engines.
-        if (engine_converters.TryGetValue(activeEngine.GetType(), out var converter))
+        for (var type = activeEngine.GetType(); type is not null; type = type.BaseType)
         {
-            if (converter.TryConvert(activeEngine, out engine))
+            if (engine_converters.TryGetValue(type, out var converter))
             {
-                return true;
+                return converter.TryConvert(activeEngine, out engine);
             }
         }
 
         engine = null;
         return false;
+    }
+
+    public static void PrepareDefaultLighting(Rectangle area, bool isCapture)
+    {
+        var steps = isCapture || Main.renderCount == 99 ? 3 : 1;
+        for (var i = 0; i < steps; i++)
+        {
+            Lighting.LightTiles(area);
+        }
     }
 
     /// <summary>

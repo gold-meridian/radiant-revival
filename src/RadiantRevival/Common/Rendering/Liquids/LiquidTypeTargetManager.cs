@@ -1,11 +1,11 @@
-﻿using Microsoft.Xna.Framework;
+﻿using System.Collections.Generic;
+using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Mono.Cecil.Cil;
-using MonoMod.Cil;
-using System.Collections.Generic;
+using RenderReprise.Common;
 using Terraria;
+using Terraria.GameContent;
 using Terraria.GameContent.Liquid;
-using Terraria.Graphics;
+using Terraria.ID;
 using Terraria.ModLoader;
 
 namespace RadiantRevival.Common.Rendering.Liquids;
@@ -19,140 +19,151 @@ public static class LiquidTypeTargetManager
 {
     private sealed class Data : IStatic<Data>
     {
+        public static bool LoadOnMainThread => true;
+
         public required RenderTargetLease Target { get; init; }
 
         public static Data LoadData(Mod mod)
         {
-            return Main.RunOnMainThread(
-                () => new Data
-                {
-                    Target = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w, h)),
-                }
-            ).GetAwaiter().GetResult();
+            return new Data
+            {
+                Target = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, RenderTargetDescriptor.DefaultPreserveContents),
+            };
         }
 
         public static void UnloadData(Data data)
         {
-            Main.RunOnMainThread(
-                data.Target.Dispose
-            );
+            data.Target.Dispose();
         }
     }
 
-    private static int previousSpriteIndex;
+    private readonly record struct Entry(Rectangle Bounds, Color Color);
 
-    private static Texture2D? previousSpriteTexture;
+    private sealed class LiquidCache : IChunkCache
+    {
+        private List<Entry> entries = [];
 
-    private record Entry(TileBatch.SpriteData VertexData, Texture2D Texture);
-
-    private static readonly Queue<Entry> cache = [with(8192)];
-
-    internal static Vector2 ScreenPositionCache;
+        public void Swap()
+        {
+            (entries, cache) = (cache, entries);
+        }
+    }
 
     /// <summary>
     ///     The render target associated with this manager.
     /// </summary>
     public static RenderTargetLease TargetLease => Data.Instance.Target;
 
+    private static List<Entry> cache = [];
+
     [OnLoad]
     internal static void Load()
     {
-        IL_LiquidRenderer.DrawNormalLiquids += RegisterCacheNormal;
-        IL_LiquidRenderer.DrawShimmer += RegisterCacheShimmer;
-        On_Main.RenderToTargets += RenderToTarget;
-        On_TileBatch.GetNextSpriteIndex_Texture2D += CachePreviouSpriteIndex;
+        On_Main.RenderWater += CacheLiquidTypes;
+        ChunkedWorldRenderer.RegisterChunkCache(static _ => new LiquidCache());
+        ChunkedWorldRenderer.OnChunkLayersRendered += DrawChunk;
     }
 
-    private static void RenderToTarget(On_Main.orig_RenderToTargets orig, Main self)
+    private static void CacheLiquidTypes(On_Main.orig_RenderWater orig, Main self)
     {
         orig(self);
 
-        if (cache.Count >= 1)
+        cache.Clear();
+
+        var renderer = LiquidRenderer.Instance;
+        var area = renderer.GetCachedDrawArea();
+
+        var i = 0;
+        for (var x = area.Left; x < area.Right; x++)
+        for (var y = area.Top; y < area.Bottom; y++)
         {
-            using var _ = TargetLease.Scope(clearColor: Color.Transparent);
-
-            Main.tileBatch.End();
-            Main.tileBatch.Begin();
-
-            while (cache.TryDequeue(out var entry))
+            ref var liquid = ref renderer._drawCache[i++];
+            if (!liquid.IsVisible || liquid.Type == LiquidID.Water)
             {
-                var source = new Rectangle((int)entry.VertexData.Source.X, (int)entry.VertexData.Source.Y, (int)entry.VertexData.Source.Z, (int)entry.VertexData.Source.W);
-                var destination = entry.VertexData.Destination;
-                Color color;
-
-                // Lava.
-                if (entry.Texture == LiquidRenderer.Instance._liquidTextures[1].Value)
-                    color = new Color(255, 0, 0, 0);
-
-                // Honey.
-                else if (entry.Texture == LiquidRenderer.Instance._liquidTextures[11].Value)
-                    color = new Color(0, 255, 0, 0);
-
-                // Shimmer.
-                else if (entry.Texture == LiquidRenderer.Instance._liquidTextures[14].Value)
-                    color = new Color(0, 0, 255, 0);
-
-                // Water.
-                else
-                    color = new Color(0, 0, 0, 255);
-
-                destination.X += Main.waterTarget.Position.X - Main.screenPosition.X;
-                destination.Y += Main.waterTarget.Position.Y - Main.screenPosition.Y;
-                Main.tileBatch.Draw(entry.Texture, destination, source, color, entry.VertexData.Origin, entry.VertexData.Effects, entry.VertexData.Rotation);
+                continue;
             }
 
-            ScreenPositionCache = Main.waterTarget.Position - Main.screenPosition;
+            var color = (int)liquid.Type switch
+            {
+                LiquidID.Lava => Color.Red,
+                LiquidID.Honey => Color.Lime,
+                LiquidID.Shimmer => Color.Blue,
+                _ => Color.Transparent,
+            };
 
-            Main.tileBatch.End();
+            if (color == Color.Transparent)
+            {
+                continue;
+            }
+
+            var bounds = liquid.SourceRectangle;
+            {
+                bounds.Location = new Point(x * 16, y * 16) + liquid.LiquidOffset.ToPoint();
+            }
+            cache.Add(new Entry(bounds, color));
         }
     }
 
-    private static int CachePreviouSpriteIndex(On_TileBatch.orig_GetNextSpriteIndex_Texture2D orig, TileBatch self, Texture2D texture)
+    private static void DrawChunk()
     {
-        var result = orig(self, texture);
-        previousSpriteIndex = result;
-        previousSpriteTexture = texture;
+        if (ChunkedWorldRenderer.CurrentChunk is not { } chunk)
+        {
+            return;
+        }
 
-        return result;
+        DrawMask(chunk);
     }
 
-    private static void RegisterCacheNormal(ILContext il)
+    public static void DrawMask(WorldChunk? chunk = null)
     {
-        var c = new ILCursor(il);
-        var drawMethod = typeof(TileBatch).GetMethod(nameof(TileBatch.Draw),
-        [
-            typeof(Texture2D), typeof(Vector2), typeof(Rectangle), typeof(VertexColors), typeof(Vector2), typeof(float), typeof(SpriteEffects)
-        ])!;
-        c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt(drawMethod));
-
-        c.Emit(OpCodes.Ldarg, 5);
-        c.EmitDelegate((bool background) =>
+        var clearTarget = chunk is null or { Index: 0 };
+        if (!clearTarget && cache.Count == 0)
         {
-            if (background)
-                return;
+            return;
+        }
 
-            var vertexData = Main.tileBatch._spriteDataQueue[previousSpriteIndex];
-            cache.Enqueue(new Entry(vertexData, previousSpriteTexture!));
-        });
-    }
-
-    private static void RegisterCacheShimmer(ILContext il)
-    {
-        var c = new ILCursor(il);
-        var drawMethod = typeof(TileBatch).GetMethod(nameof(TileBatch.Draw),
-        [
-            typeof(Texture2D), typeof(Vector2), typeof(Rectangle), typeof(VertexColors), typeof(Vector2), typeof(float), typeof(SpriteEffects)
-        ])!;
-        c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt(drawMethod));
-
-        c.Emit(OpCodes.Ldarg_3);
-        c.EmitDelegate((bool background) =>
+        using var scope = TargetLease.Scope(clearColor: clearTarget ? Color.Transparent : null);
+        if (cache.Count == 0)
         {
-            if (background)
-                return;
+            return;
+        }
 
-            var vertexData = Main.tileBatch._spriteDataQueue[previousSpriteIndex];
-            cache.Enqueue(new Entry(vertexData, previousSpriteTexture!));
-        });
+        var matrix = Main.GameViewMatrix.ZoomMatrix;
+        var origin = Main.screenPosition.ToPoint();
+        var clip = Rectangle.Empty;
+        if (chunk is { } part)
+        {
+            matrix = Matrix.CreateScale(part.Zoom.X, part.Zoom.Y, 1f);
+            origin = part.Origin.ToPoint();
+            clip = part.Source;
+            {
+                clip.Offset(part.Offset);
+            }
+        }
+
+        var sb = Main.spriteBatch;
+        sb.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, matrix);
+        {
+            foreach (var entry in cache)
+            {
+                var bounds = entry.Bounds;
+                {
+                    bounds.Offset(-origin.X, -origin.Y);
+                }
+
+                if (chunk is not null)
+                {
+                    bounds = Rectangle.Intersect(bounds, clip);
+
+                    if (bounds.IsEmpty)
+                    {
+                        continue;
+                    }
+                }
+
+                sb.Draw(TextureAssets.MagicPixel.Value, bounds, entry.Color);
+            }
+        }
+        sb.End();
     }
 }

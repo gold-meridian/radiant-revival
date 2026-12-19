@@ -3,17 +3,22 @@ using Microsoft.Xna.Framework.Graphics;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using RadiantRevival.Core;
+using RenderReprise.Common;
 using Terraria;
 using Terraria.GameContent.Shaders;
+using Terraria.Graphics.Capture;
 using Terraria.Graphics.Effects;
+using Terraria.Graphics.Shaders;
 using Terraria.ModLoader;
 
 namespace RadiantRevival.Common.Rendering.Liquids;
 
-public static class WaterReflections
+public static partial class WaterReflections
 {
     private sealed class Data : IStatic<Data>
     {
+        public static bool LoadOnMainThread => true;
+
         public required WrapperShaderData<Assets.WaterReflections.WaterReflectionShader.Parameters> ReflectionsShader { get; init; }
 
         public required WrapperShaderData<Assets.WaterReflections.SDFInitializationShader.Parameters> SdfInitializationShader { get; init; }
@@ -22,40 +27,28 @@ public static class WaterReflections
 
         public static Data LoadData(Mod mod)
         {
-            return Main.RunOnMainThread(
-                () => new Data
-                {
-                    ReflectionsShader = Assets.WaterReflections.WaterReflectionShader.CreateAutoloadPass(),
-                    SdfInitializationShader = Assets.WaterReflections.SDFInitializationShader.CreateAutoloadPass(),
-                    JumpFloodShader = Assets.WaterReflections.SDFJumpFloodShader.CreateAutoloadPass()
-                }
-            ).GetAwaiter().GetResult();
+            return new Data
+            {
+                ReflectionsShader = Assets.WaterReflections.WaterReflectionShader.CreateAutoloadPass(),
+                SdfInitializationShader = Assets.WaterReflections.SDFInitializationShader.CreateAutoloadPass(),
+                JumpFloodShader = Assets.WaterReflections.SDFJumpFloodShader.CreateAutoloadPass(),
+            };
         }
 
-        public static void UnloadData(Data data)
-        {
-        }
+        public static void UnloadData(Data data) { }
     }
 
     /// <summary>
     ///     An ever-incrementing timer that updates
     ///     in step with the wind speed.
     /// </summary>
-    public static float SurfaceTurbulenceTimer
-    {
-        get;
-        set;
-    }
+    public static float SurfaceTurbulenceTimer { get; set; }
 
     /// <summary>
     ///     The settings that dictate the behavior and look of
     ///     the reflections.
     /// </summary>
-    public static WaterReflectionsSettings Settings
-    {
-        get;
-        set;
-    } = CreateDefaultSettings();
+    public static WaterReflectionsSettings Settings { get; set; } = CreateDefaultSettings();
 
     /// <summary>
     ///     How much the effects of wind should taper due
@@ -63,10 +56,21 @@ public static class WaterReflections
     /// </summary>
     public static float UndergroundTaper => Utils.GetLerpValue(60f, 0f, Main.screenPosition.Y / 16f - (float)Main.worldSurface, true);
 
+    private static bool applied;
+
     [OnLoad]
     internal static void Load()
     {
-        Filters.Scene["WaterDistortion"]._priority = EffectPriority.VeryLow;
+        // TODO: Water reflections and rain both use the water composite, how to
+        //       make this more clear?
+        ChunkedWorldRenderer.OnChunkLayersRendered += static () => ChunkedWorldRenderer.CompositeLayer(Main.waterTarget);
+
+        On_FilterManager.EndCapture_RenderTarget2D_RenderTarget2D_RenderTarget2D_Vector2_Vector2_Vector2 += (orig, self, final, first, second, screenSize, sceneSize, offset) =>
+        {
+            applied = false;
+            orig(self, final, first, second, screenSize, sceneSize, offset);
+        };
+
         MonoModHooks.Modify(typeof(WaterStylesLoader).GetMethod(nameof(WaterStylesLoader.LightColorMultiplier)), ModifyLiquidLightDecayWrapper);
         On_Main.DrawSurfaceBG_GetLayerYOffset += (orig, self, bgTextureIndex) =>
         {
@@ -131,25 +135,38 @@ public static class WaterReflections
 
     private static RenderTargetLease ProcessSdf(Texture2D texture, bool invert, Vector2[] offsets)
     {
-        var a = RenderTargetPool.Shared.Rent(Main.instance.GraphicsDevice, texture.Width, texture.Height, RenderTargetDescriptor.Default with
-        {
-            Format = SurfaceFormat.Vector2
-        });
-        using var b = RenderTargetPool.Shared.Rent(Main.instance.GraphicsDevice, texture.Width, texture.Height, RenderTargetDescriptor.Default with
-        {
-            Format = SurfaceFormat.Vector2
-        });
+        var a = RenderTargetPool.Shared.Rent(
+            Main.instance.GraphicsDevice,
+            texture.Width,
+            texture.Height,
+            RenderTargetDescriptor.Default with
+            {
+                Format = SurfaceFormat.Vector2,
+            }
+        );
+        using var b = RenderTargetPool.Shared.Rent(
+            Main.instance.GraphicsDevice,
+            texture.Width,
+            texture.Height,
+            RenderTargetDescriptor.Default with
+            {
+                Format = SurfaceFormat.Vector2,
+            }
+        );
 
         using (Main.spriteBatch.Scope())
         using (a.Scope(clearColor: Color.Transparent))
         {
             Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone);
+            {
+                var initializationShader = Data.Instance.SdfInitializationShader;
+                {
+                    initializationShader.Parameters.invert = invert;
+                }
+                initializationShader.Apply();
 
-            var initializationShader = Data.Instance.SdfInitializationShader;
-            initializationShader.Parameters.invert = invert;
-            initializationShader.Apply();
-
-            Main.spriteBatch.Draw(texture, Vector2.Zero, Color.White);
+                Main.spriteBatch.Draw(texture, Vector2.Zero, Color.White);
+            }
             Main.spriteBatch.End();
         }
 
@@ -162,16 +179,18 @@ public static class WaterReflections
             using (currentTarget.Scope(clearColor: Color.Transparent))
             {
                 Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone);
+                {
+                    var jumpFloodShader = Data.Instance.JumpFloodShader;
+                    {
+                        jumpFloodShader.Parameters.stepSize = stepSize;
+                        jumpFloodShader.Parameters.originalTextureSize = texture.Size();
+                        jumpFloodShader.Parameters.offsets = offsets;
+                        jumpFloodShader.Parameters.offsetCount = jumpFloodShader.Parameters.offsets.Length;
+                    }
+                    jumpFloodShader.Apply();
 
-                var jumpFloodShader = Data.Instance.JumpFloodShader;
-                jumpFloodShader.Parameters.stepSize = stepSize;
-                jumpFloodShader.Parameters.originalTextureSize = texture.Size();
-                jumpFloodShader.Parameters.offsets = offsets;
-                jumpFloodShader.Parameters.offsetCount = jumpFloodShader.Parameters.offsets.Length;
-                jumpFloodShader.Apply();
-
-                Main.spriteBatch.Draw(previousTarget.Target, Vector2.Zero, Color.White);
-
+                    Main.spriteBatch.Draw(previousTarget.Target, Vector2.Zero, Color.White);
+                }
                 Main.spriteBatch.End();
             }
 
@@ -185,33 +204,82 @@ public static class WaterReflections
     [ScreenFilter(EffectPriority.VeryLow)]
     internal static bool ApplyShader(SpriteBatch sb, GraphicsDevice device, RenderTarget2D screen, RenderTarget2D screenSwap, Color color)
     {
-        if (Main.gameMenu)
+        if (Main.gameMenu || applied)
+        {
             return false;
+        }
 
-        using var waterMask = ScreenspaceTargetProvider.Shared.Create(device);
+        applied = true;
+
+        var composite = ChunkedWorldRenderer.GetCompositeLayer(Main.waterTarget);
+        if (composite is null)
+        {
+            LiquidTypeTargetManager.DrawMask();
+        }
+
+        using var waterMask = RenderTargetPool.Shared.Rent(device, screen.Width, screen.Height);
         using (waterMask.Scope(clearColor: Color.Transparent))
         {
-            var waterMaskOffset = Main.waterTarget.Position - Main.screenPosition;
+            var waterMaskOffset = composite is null ? Main.waterTarget.Position - Main.screenPosition : new Vector2(-Main.offScreenRange);
+            var transform = composite is null ? Main.GameViewMatrix.ZoomMatrix : Matrix.Identity;
 
-            sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, Main.GameViewMatrix.TransformationMatrix);
-            sb.Draw(Main.waterTarget.Texture, waterMaskOffset, Color.White);
+            sb.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, transform);
+            sb.Draw(composite ?? Main.waterTarget.Texture, waterMaskOffset, Color.White);
             sb.End();
         }
 
-        using var waterSdf = ProcessSdf(waterMask.Target, true,
-        [
-            -Vector2.UnitY
-        ]);
+        var depthMask = FakeDepthBufferSystem.DepthBuffer.Target;
+        var typeMask = LiquidTypeTargetManager.TargetLease.Target;
+        if (ScreenShaderData.MultiChunkCapture
+         && ChunkedWorldRenderer.CurrentCapture is { UseScaling: true } settings
+         && CaptureManager.Instance._camera is { } camera && camera._activeSettings == settings)
+        {
+            capture ??= new ReflectionCapture(camera);
+            capture.CollectMasks(waterMask.Target, depthMask, typeMask);
+            return false;
+        }
+
+        DrawReflections(
+            screen,
+            screenSwap,
+            waterMask.Target,
+            ChunkedWorldRenderer.GetCompositeLayer(depthMask) ?? depthMask,
+            typeMask,
+            Main.screenPosition,
+            Main.GameViewMatrix.RenderZoom
+        );
+        return true;
+    }
+
+    private static void DrawReflections(
+        Texture2D screen,
+        RenderTarget2D screenSwap,
+        Texture2D waterMask,
+        Texture2D depth,
+        Texture2D types,
+        Vector2 position,
+        Vector2 zoom,
+        bool snapshot = false
+    )
+    {
+        var sb = Main.spriteBatch;
+        using var waterSdf = ProcessSdf(
+            waterMask,
+            true,
+            [
+                -Vector2.UnitY,
+            ]
+        );
 
         using (screenSwap.Scope(clearColor: Color.Transparent))
         {
             sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
 
             var shader = Data.Instance.ReflectionsShader;
-            shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
+            shader.Parameters.zoom = zoom;
             shader.Parameters.screenSize = screen.Size();
-            shader.Parameters.screenPosition = Main.screenPosition;
-            shader.Parameters.horizonLineY = 0.5f + 0.0281f / Main.GameViewMatrix.Zoom.Y;
+            shader.Parameters.screenPosition = position;
+            shader.Parameters.horizonLineY = 0.5f + 0.0281f / zoom.Y;
             shader.Parameters.perspectiveWarpIntensity = float.Clamp(Settings.PerspectiveWarpIntensity, 0f, 1f);
             shader.Parameters.maxReflectionIntensity = float.Clamp(Settings.MaxReflectionIntensity, 0f, 1f);
             shader.Parameters.surfaceTurbulence = float.Abs(Main.windSpeedCurrent) * Settings.SurfaceWindTurbulenceIntensity * UndergroundTaper;
@@ -219,43 +287,40 @@ public static class WaterReflections
             shader.Parameters.surfaceTurbulenceTime = SurfaceTurbulenceTimer;
             shader.Parameters.reflectionVerticalScrunchingFactor = Settings.ReflectionVerticalScrunchingFactor;
             shader.Parameters.reflectionLightSharpnessFactor = Settings.ReflectionLightSharpnessFactor;
-            shader.Parameters.waterSceneOffset = Main.waterTarget.Position - Main.screenPosition + Vector2.One * Main.offScreenRange;
             shader.Parameters.waterMask = new HlslSampler2D
             {
-                Texture = waterMask.Target,
-                Sampler = SamplerState.PointClamp
+                Texture = waterMask,
+                Sampler = SamplerState.PointClamp,
             };
             shader.Parameters.waterMaskSdf = new HlslSampler2D
             {
                 Texture = waterSdf.Target,
-                Sampler = SamplerState.LinearClamp
+                Sampler = SamplerState.LinearClamp,
             };
             shader.Parameters.intimidatingDepthBuffer = new HlslSampler2D
             {
-                Texture = FakeDepthBufferSystem.DepthBuffer.Target,
-                Sampler = SamplerState.PointClamp
+                Texture = depth,
+                Sampler = SamplerState.PointClamp,
             };
             shader.Parameters.noiseTexture = new HlslSampler2D
             {
                 Texture = Assets.Noise.PerlinNoise.Asset.Value,
-                Sampler = SamplerState.LinearWrap
+                Sampler = SamplerState.LinearWrap,
             };
             shader.Parameters.waterDistortionTexture = new HlslSampler2D
             {
-                Texture = WaterShaderData.Instance._distortionTarget,
-                Sampler = SamplerState.LinearClamp
+                Texture = !snapshot && WaterShaderData.Instance.DrawRipples ? WaterShaderData.Instance._distortionTarget : WaterShaderData.Instance._noDistortionTexture,
+                Sampler = SamplerState.LinearClamp,
             };
             shader.Parameters.liquidTypeMask = new HlslSampler2D
             {
-                Texture = LiquidTypeTargetManager.TargetLease.Target,
-                Sampler = SamplerState.PointWrap
+                Texture = types,
+                Sampler = SamplerState.PointClamp,
             };
             shader.Apply();
 
-            sb.Draw(screen, Vector2.Zero, color);
+            sb.Draw(screen, Vector2.Zero, Color.White);
             sb.End();
         }
-
-        return true;
     }
 }

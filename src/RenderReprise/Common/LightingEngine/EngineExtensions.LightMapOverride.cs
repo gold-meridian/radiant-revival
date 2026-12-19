@@ -1,7 +1,7 @@
 ﻿using System;
 using Terraria.Graphics.Light;
 
-namespace RadiantRevival.Common;
+namespace RenderReprise.Common;
 
 partial class LightingEngine
 {
