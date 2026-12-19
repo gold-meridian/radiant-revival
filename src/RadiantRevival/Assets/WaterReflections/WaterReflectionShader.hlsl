@@ -79,7 +79,7 @@ float2 CalculateParallaxedReflectionUv(float2 uv)
         // Fake hack to try and get around the parallax
         // messing with the line in far zoom-out
         // contexts.
-        parallax *= smoothstep(1, 0.5, 1 / zoom.y);
+        parallax *= smoothstep(1.6, 0.5, 1 / zoom.y);
         
         float2 adjustedOrigin = baseOrigin;
         adjustedOrigin.y = lerp(baseOrigin.y, horizonLineY, parallax);
