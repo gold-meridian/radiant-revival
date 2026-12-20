@@ -99,7 +99,7 @@ public static partial class WaterReflections
             PerspectiveWarpIntensity = 0.25f,
             MaxReflectionIntensity = 0.26f,
             SurfaceWindTurbulenceIntensity = 24f,
-            SurfaceWindTurbulenceSpeed = 0.196f,
+            SurfaceWindTurbulenceSpeed = 0.0784f,
             WaterLightDecayUndoing = 0.67f,
             ReflectionVerticalScrunchingFactor = 1.24f,
             ReflectionLightSharpnessFactor = 0.1f
