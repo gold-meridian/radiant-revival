@@ -219,7 +219,15 @@ public static partial class WaterReflections
             var transform = composite is null ? Main.GameViewMatrix.ZoomMatrix : Matrix.Identity;
 
             sb.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, transform);
-            sb.Draw(composite ?? Main.waterTarget.Texture, waterMaskOffset, Color.White);
+
+            // This horizontal range loop is necessary to account
+            // for "edge" cases (heh...) where edges of the water
+            // render target next to tiles encounter individual pixels
+            // on the tile above parts of the render target, and thus
+            // define a "surface line" where the tile pixel grap
+            // is, instead of the top of the water.
+            for (var i = -2; i <= 2; i++)
+                sb.Draw(composite ?? Main.waterTarget.Texture, waterMaskOffset + Vector2.UnitX * i * 2f, Color.White);
             sb.End();
         }
 

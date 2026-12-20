@@ -39,7 +39,7 @@ float CalculateLineY(float2 uv)
     float2 h = 0.0008;
     
     [unroll]
-    for (int x = -2; x <= 2; x++)
+    for (int x = -1; x <= 1; x++)
     {
         [unroll]
         for (int y = -2; y <= 2; y++)
