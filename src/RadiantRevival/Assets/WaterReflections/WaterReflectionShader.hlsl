@@ -36,7 +36,7 @@ float CalculateLineY(float2 uv)
     // because it's a bit sharp otherwise.
     float2 seed = 0;
     float opacitySum = 0;
-    float2 h = 0.004;
+    float2 h = 0.0008;
     
     [unroll]
     for (int x = -2; x <= 2; x++)
