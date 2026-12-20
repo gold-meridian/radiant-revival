@@ -426,7 +426,7 @@ public static class AtmosphereCloudRenderingSystem
                     1f
                 );
 
-                var depth = Main.gameMenu ? 1485f : 3000f;
+                var depth = 3000f;
 
                 var shader = Assets.Sky.RayleighScatteringShader.CreateAutoloadPass();
                 shader.Parameters.globalTime = Main.GlobalTimeWrappedHourly * 0.3f;
@@ -593,5 +593,7 @@ public static class AtmosphereCloudRenderingSystem
         }
 
         CelestialBodyPosition = (CelestialBodyPosition - origin).RotatedBy(spin) + origin;
+        if (Main.gameMenu)
+            CelestialBodyPosition = new Vector2(CelestialBodyPosition.X, FixedScreenSize.Y * 0.125f);
     }
 }
