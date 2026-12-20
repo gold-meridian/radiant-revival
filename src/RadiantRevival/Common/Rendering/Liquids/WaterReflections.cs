@@ -96,7 +96,7 @@ public static partial class WaterReflections
     {
         return new WaterReflectionsSettings()
         {
-            PerspectiveWarpIntensity = 0.54f,
+            PerspectiveWarpIntensity = 0.25f,
             MaxReflectionIntensity = 0.26f,
             SurfaceWindTurbulenceIntensity = 24f,
             SurfaceWindTurbulenceSpeed = 0.196f,
