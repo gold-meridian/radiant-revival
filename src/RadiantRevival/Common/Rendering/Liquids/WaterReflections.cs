@@ -226,7 +226,7 @@ public static partial class WaterReflections
             // on the tile above parts of the render target, and thus
             // define a "surface line" where the tile pixel grap
             // is, instead of the top of the water.
-            for (var i = -2; i <= 2; i++)
+            for (var i = -2; i <= 0; i++)
                 sb.Draw(composite ?? Main.waterTarget.Texture, waterMaskOffset + Vector2.UnitX * i * 2f, Color.White);
             sb.End();
         }
