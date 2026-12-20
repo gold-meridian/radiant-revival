@@ -171,8 +171,8 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     
     // Determine how dark the pixel should be based on how deep
     // it is in the water.
-    float waterDepth = distance(uv.y, reflectionOrigin.y);
-    float depthTaperProgress = smoothstep(0.24, 0.4, waterDepth);
+    float waterDepth = distance(uv.y, reflectionOrigin.y) / zoom.y;
+    float depthTaperProgress = smoothstep(0.16, 0.3, waterDepth);
     float darkeningFactor = lerp(1, 0.1, depthTaperProgress);
 
     // Don't darken pixels that aren't in the reflection
