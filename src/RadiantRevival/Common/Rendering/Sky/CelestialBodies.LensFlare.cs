@@ -10,7 +10,6 @@ public static class SunLensFlare
     private static void Load()
     {
         On_Main.DrawLensFlare += DrawLensFlare_Cancel;
-        IL_Main.DoDraw += _ => { };
     }
 
     public static bool ShouldDrawFlare { get; private set; }
@@ -31,11 +30,20 @@ public static class SunLensFlare
         RenderTarget2D screenSwap
     )
     {
-        ShouldDrawFlare = true;
+        if (!ScreenFilterPass.TryBegin(ScreenFilterPass.Effect.LensFlare))
         {
+            return false;
+        }
+
+        try
+        {
+            ShouldDrawFlare = true;
             Main.DrawLensFlare();
         }
-        ShouldDrawFlare = false;
+        finally
+        {
+            ShouldDrawFlare = false;
+        }
 
         return false;
     }

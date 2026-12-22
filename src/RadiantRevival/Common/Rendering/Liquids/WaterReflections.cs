@@ -56,20 +56,12 @@ public static partial class WaterReflections
     /// </summary>
     public static float UndergroundTaper => Utils.GetLerpValue(60f, 0f, Main.screenPosition.Y / 16f - (float)Main.worldSurface, true);
 
-    private static bool applied;
-
     [OnLoad]
     internal static void Load()
     {
         // TODO: Water reflections and rain both use the water composite, how to
         //       make this more clear?
         ChunkedWorldRenderer.OnChunkLayersRendered += static () => ChunkedWorldRenderer.CompositeLayer(Main.waterTarget);
-
-        On_FilterManager.EndCapture_RenderTarget2D_RenderTarget2D_RenderTarget2D_Vector2_Vector2_Vector2 += (orig, self, final, first, second, screenSize, sceneSize, offset) =>
-        {
-            applied = false;
-            orig(self, final, first, second, screenSize, sceneSize, offset);
-        };
 
         MonoModHooks.Modify(typeof(WaterStylesLoader).GetMethod(nameof(WaterStylesLoader.LightColorMultiplier)), ModifyLiquidLightDecayWrapper);
         On_Main.DrawSurfaceBG_GetLayerYOffset += (orig, self, bgTextureIndex) =>
@@ -199,12 +191,10 @@ public static partial class WaterReflections
     [ScreenFilter(EffectPriority.VeryLow)]
     internal static bool ApplyShader(SpriteBatch sb, GraphicsDevice device, RenderTarget2D screen, RenderTarget2D screenSwap, Color color)
     {
-        if (Main.gameMenu || applied)
+        if (Main.gameMenu || !ScreenFilterPass.TryBegin(ScreenFilterPass.Effect.WaterReflections))
         {
             return false;
         }
-
-        applied = true;
 
         var composite = ChunkedWorldRenderer.GetCompositeLayer(Main.waterTarget);
         if (composite is null)
