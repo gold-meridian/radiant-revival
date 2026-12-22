@@ -143,6 +143,14 @@ partial class LightingEngine
         return new Vector4(scale / size, origin.X, origin.Y);
     }
 
+    public static Vector4 GetScaledTileSpaceTransform()
+    {
+        var position = Main.Camera.ScaledPosition * Main.GameViewMatrix.RenderZoom / 16f;
+        var size = TileSpaceBuffer.Target.Size();
+        var offset = (position - position.Floor() + new Vector2(BufferOffscreenTileRange)) / size;
+        return new Vector4(Vector2.One / (size * 16f), offset.X, offset.Y);
+    }
+
     public static unsafe void PopulateTileSpaceBuffer(bool scaleToView = false)
     {
         var lightingBuffer = Buffers.Instance.GetTileSpaceBuffer().Target;
@@ -154,7 +162,9 @@ partial class LightingEngine
         }
 
         var step = scaleToView ? Vector2.One / Main.GameViewMatrix.RenderZoom : Vector2.One;
-        var origin = scaleToView ? Main.Camera.ScaledPosition / 16f + step * 0.5f : (Main.screenPosition / 16f).Floor();
+        var origin = scaleToView
+            ? ((Main.Camera.ScaledPosition * Main.GameViewMatrix.RenderZoom / 16f).Floor() + new Vector2(0.5f)) * step
+            : (Main.screenPosition / 16f).Floor();
         {
             origin -= step * BufferOffscreenTileRange;
         }

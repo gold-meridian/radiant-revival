@@ -141,9 +141,13 @@ public static class Rain
 
     public static Vector2 TileOffset => CompositeTiles is null ? Main.tileTarget.Position - Main.screenPosition : new Vector2(-Main.offScreenRange);
 
-    public static float DrawZoom => CompositeTiles is null ? 1f / Main.GameZoomTarget : 1f;
+    public static float DrawZoom => CompositeTiles is null ? 1f / Main.GameViewMatrix.RenderZoom.X : 1f;
+
+    internal static Vector2 MaskPixelOffset => CompositeTiles is null ? GetMaskPixelOffset(Main.tileTarget.Position) : Vector2.Zero;
 
     private static RenderTarget2D? CompositeTiles => ChunkedWorldRenderer.GetCompositeLayer(Main.tileTarget);
+
+    private static bool maskDirty = true;
 
     [OnLoad]
     private static void Load()
@@ -151,10 +155,29 @@ public static class Rain
         On_Rain.MakeRain += MakeRain_Spawn;
         On_Main.DrawRain += DrawRain_Update;
 
-        On_Main.RenderTiles += RenderTiles_MaskTarget;
+        On_Main.RenderTiles += (orig, self) =>
+        {
+            orig(self);
+            maskDirty = true;
+        };
+        On_Main.RenderWater += (orig, self) =>
+        {
+            orig(self);
+            maskDirty = true;
+        };
         ChunkedWorldRenderer.OnChunkLayersRendered += CollectWeatherLayers;
 
         IL_Main.DoDraw += DoDraw_DrawBackgroundRain;
+    }
+
+    [ModSystemHooks.ClearWorld]
+    private static void ClearWorld()
+    {
+        Array.Clear(rain_mask);
+        Array.Clear(background_rain_mask);
+        Array.Clear(splashes_mask);
+        activeParticles = 0;
+        maskDirty = true;
     }
 
     [ModSystemHooks.ResizeArrays]
@@ -220,43 +243,38 @@ public static class Rain
         _ = ChunkedWorldRenderer.CompositeLayer(Main.tileTarget);
     }
 
-    private static void RenderTiles_MaskTarget(On_Main.orig_RenderTiles orig, Main self)
+    private static void PrepareMask()
     {
-        orig(self);
-
-        if (ChunkedWorldRenderer.IsChunkedGameplay || !ChunkedWorldRenderer.ShouldDrawEntities || activeParticles <= 0)
+        var tiles = CompositeTiles;
+        var water = ChunkedWorldRenderer.GetCompositeLayer(Main.waterTarget);
+        if (tiles is not null && water is not null)
         {
-            return;
+            DrawMask(tiles, Vector2.Zero, water, Vector2.Zero);
+        }
+        else if (maskDirty)
+        {
+            DrawMask(Main.tileTarget.Texture, Main.tileTarget.Position, Main.waterTarget.Texture, Main.waterTarget.Position);
         }
 
-        DrawMask(Main.tileTarget.Texture, Main.tileTarget.Position, Main.waterTarget.Texture, Main.waterTarget.Position);
+        maskDirty = false;
     }
 
     private static void DrawMask(Texture2D tileTexture, Vector2 tilePos, Texture2D waterTexture, Vector2 waterPos)
     {
+        var sb = Main.spriteBatch;
         var blurShader = Data.Instance.DirectionalBlurShader;
 
-        var sb = Main.spriteBatch;
-        var device = Graphics.Device;
-
         var direction = Vector2.Normalize(Terraria.Rain.GetRainFallVelocity());
-
-        direction *= 8;
+        {
+            direction *= 8;
+        }
 
         using (MaskTargetSwap.Scope(clearColor: Color.Transparent))
         {
             sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend);
             {
-                var tileOffset = new Vector2(
-                    IsIntegerOdd(tilePos.X) ? -0.5f : 0,
-                    IsIntegerOdd(tilePos.Y) ? -0.5f : 0
-                );
-
-                var waterOffset = new Vector2(
-                    IsIntegerOdd(waterPos.X) ? -0.5f : 0,
-                    IsIntegerOdd(waterPos.Y) ? -0.5f : 0
-                );
-                waterOffset += (waterPos - tilePos) * 0.5f;
+                var tileOffset = GetMaskPixelOffset(tilePos) * 0.5f;
+                var waterOffset = tileOffset + (waterPos - tilePos) * 0.5f;
 
                 var startY = float.Min(tileOffset.Y, waterOffset.Y);
                 var stepCount = (MaskTargetSwap.Target.Height - startY) / direction.Y;
@@ -288,13 +306,6 @@ public static class Rain
                 sb.Draw(MaskTargetSwap.Target, Vector2.Zero, Color.White);
             }
             sb.End();
-        }
-
-        return;
-
-        static bool IsIntegerOdd(float f)
-        {
-            return (int)f % 2 == 1;
         }
     }
 
@@ -664,12 +675,8 @@ public static class Rain
                     var backgroundShader = Data.Instance.BackgroundShader;
 
                     var intensity = Intensity;
-                    var screenPosition = Main.screenPosition;
-
                     backgroundShader.Parameters.Intensity = intensity;
-
-                    backgroundShader.Parameters.LightOffset = new Vector2(screenPosition.X % 16, screenPosition.Y % 16);
-                    backgroundShader.Parameters.OffscreenTiles = LightingEngine.BufferOffscreenTileRange;
+                    backgroundShader.Parameters.LightMapTransform = LightingEngine.GetTileSpaceTransform();
                     backgroundShader.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
                     backgroundShader.Parameters.LightMap = new HlslSampler2D
                     {
@@ -698,16 +705,20 @@ public static class Rain
         Color color
     )
     {
-        if (Main.gameMenu || !ChunkedWorldRenderer.ShouldDrawEntities || activeParticles <= 0)
+        if (Main.gameMenu || !ChunkedWorldRenderer.ShouldDrawEntities || (activeParticles <= 0 && !Active))
         {
             return false;
         }
 
-        var tiles = CompositeTiles;
-        var water = ChunkedWorldRenderer.GetCompositeLayer(Main.waterTarget);
-        if (tiles is not null && water is not null)
+        PrepareMask();
+        if (activeParticles <= 0)
         {
-            DrawMask(tiles, Vector2.Zero, water, Vector2.Zero);
+            return false;
+        }
+
+        var composite = CompositeTiles is not null;
+        if (composite)
+        {
             LightingEngine.PopulateTileSpaceBuffer(scaleToView: true);
         }
 
@@ -718,7 +729,7 @@ public static class Rain
         device.SetRenderTarget(RainTarget.Target);
         device.Clear(Color.Transparent);
 
-        sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, null, null, null, null, tiles is null ? Matrix.Identity : Main.GameViewMatrix.ZoomMatrix);
+        sb.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, null, null, null, null, Main.GameViewMatrix.ZoomMatrix);
         {
             DrawRain(sb, true);
         }
@@ -729,30 +740,25 @@ public static class Rain
 
         sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend);
         {
-            var tilePos = tiles is null ? Main.tileTarget.Position : Vector2.Zero;
-            var tileOffset = new Vector2(
-                IsIntegerOdd(tilePos.X) ? -0.5f : 0,
-                IsIntegerOdd(tilePos.Y) ? -0.5f : 0
-            );
-            var screenPosition = Main.screenPosition;
             var direction = Vector2.Normalize(Terraria.Rain.GetRainFallVelocity());
 
             distortionShader.Parameters.Time = (float)Main.timeForVisualEffects;
             distortionShader.Parameters.Direction = direction;
             distortionShader.Parameters.Intensity = intensity;
 
-            distortionShader.Parameters.TilePixelOffset = tileOffset;
-            distortionShader.Parameters.DrawZoom = DrawZoom;
-
-            distortionShader.Parameters.MaskOffset = TileOffset;
+            var scale = composite ? Vector2.One : Vector2.One / Main.GameViewMatrix.RenderZoom;
+            var translation = composite ? Vector2.Zero : Main.GameViewMatrix.Translation;
+            distortionShader.Parameters.MaskScale = scale;
+            distortionShader.Parameters.MaskOffset = translation - TileOffset + MaskPixelOffset;
             distortionShader.Parameters.MaskTexture = new HlslSampler2D
             {
                 Sampler = SamplerState.PointClamp,
                 Texture = MaskTarget.Target,
             };
 
-            distortionShader.Parameters.LightOffset = tiles is null ? new Vector2(screenPosition.X % 16, screenPosition.Y % 16) : Vector2.Zero;
-            distortionShader.Parameters.OffscreenTiles = LightingEngine.BufferOffscreenTileRange;
+            distortionShader.Parameters.LightMapTransform = composite
+                ? LightingEngine.GetScaledTileSpaceTransform()
+                : LightingEngine.GetTileSpaceTransform(flipScreen: false); // flip handled by FilterManager
             distortionShader.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
             distortionShader.Parameters.LightMap = new HlslSampler2D
             {
@@ -779,11 +785,6 @@ public static class Rain
         sb.End();
 
         return true;
-
-        static bool IsIntegerOdd(float f)
-        {
-            return (int)f % 2 == 1;
-        }
     }
 
     private static void DrawRain(SpriteBatch sb, bool foreground)
@@ -868,5 +869,10 @@ public static class Rain
                 bits &= bits - 1;
             }
         }
+    }
+
+    private static Vector2 GetMaskPixelOffset(Vector2 position)
+    {
+        return new Vector2(-((int)position.X & 1), -((int)position.Y & 1));
     }
 }
