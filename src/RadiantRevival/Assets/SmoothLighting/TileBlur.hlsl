@@ -12,17 +12,17 @@ float4 HorizontalShaderFragment(float2 baseTextureUv : TEXCOORD0) : COLOR0
     float color = 0;
     int samples = max(SampleCount, 4);
     int sampleHalf = samples / 2;
-    
+
     float2 dtc = BlurSize / samples;
     dtc.y = 0;
-    
-    [unroll(16)]
+
+    [unroll(17)]
     for (int i = -sampleHalf; i <= sampleHalf; i++)
     {
         color += tex2D(BaseTexture, baseTextureUv + dtc * i).a;
     }
-    
-    color /= samples;
+
+    color /= 2 * sampleHalf + 1;
     return color;
 }
 
@@ -31,17 +31,17 @@ float4 VerticalShaderFragment(float2 baseTextureUv : TEXCOORD0) : COLOR0
     float color = 0;
     int samples = max(SampleCount, 4);
     int sampleHalf = samples / 2;
-    
+
     float2 dtc = BlurSize / samples;
     dtc.x = 0;
-    
-    [unroll(16)]
+
+    [unroll(17)]
     for (int i = -sampleHalf; i <= sampleHalf; i++)
     {
         color += tex2D(BaseTexture, baseTextureUv + dtc * i).a;
     }
-    
-    color /= samples;
+
+    color /= 2 * sampleHalf + 1;
     return color;
 }
 
