@@ -35,6 +35,8 @@ public static partial class ChunkedWorldRenderer
 
     public static Rectangle? CaptureArea => capture?.Area;
 
+    public static Rectangle? ScaledCaptureArea => capture?.ScaledArea;
+
     /// <summary>
     ///     Whether entities should render (camera mode).
     /// </summary>

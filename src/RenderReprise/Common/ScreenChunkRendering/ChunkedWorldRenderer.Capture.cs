@@ -27,6 +27,8 @@ partial class ChunkedWorldRenderer
 
         public Rectangle Area => area;
 
+        public Rectangle? ScaledArea { get; init; }
+
         public Vector2 Anchor => settings.CameraSpaceEffects ? screenPosition : settings.Area.Center.ToVector2() * 16f - screenSize.ToVector2() * 0.5f;
 
         public Point Size => new(area.Width * 16, area.Height * 16);
@@ -226,7 +228,7 @@ partial class ChunkedWorldRenderer
     private static void DrawCapture_UseWorldPass(ILContext il)
     {
         var c = new ILCursor(il);
-        
+
         var vanilla = c.DefineLabel();
         c.EmitStaticDelegateUnsafe(static () => capture is null && pass is null);
         c.EmitBrfalse(vanilla);
@@ -243,7 +245,13 @@ partial class ChunkedWorldRenderer
     {
         try
         {
-            using var state = new CameraCapture(area, settings, camera._frameBuffer);
+            var scaledArea = settings.UseScaling && camera._activeSettings == settings && camera._scaledFrameBuffer is not null
+                ? CameraScaling.GetScaledArea(camera, area)
+                : default(Rectangle?);
+            using var state = new CameraCapture(area, settings, camera._frameBuffer)
+            {
+                ScaledArea = scaledArea,
+            };
             capture = state;
             capture_state.Save();
             state.Setup();

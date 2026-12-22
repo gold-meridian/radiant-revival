@@ -19,15 +19,13 @@ partial class WaterReflections
 
         public void CollectMasks(Texture2D waterMask, Texture2D depthMask, Texture2D typeMask)
         {
-            if (ChunkedWorldRenderer.CurrentChunk is not { } chunk || ChunkedWorldRenderer.CaptureArea is not { } area)
+            if (ChunkedWorldRenderer.CurrentChunk is not { } chunk || ChunkedWorldRenderer.ScaledCaptureArea is not { } area)
             {
                 return;
             }
 
-            var size = camera._activeSettings.Area.Size() * 16f;
-            var scale = float.Min(1f, CaptureCamera.MAX_IMAGE_SIZE / float.Max(size.X, size.Y));
-            var tile = (area.TopLeft() - camera._activeSettings.Area.TopLeft()) * (16f * scale);
-            var position = tile.Floor() + (chunk.Offset + chunk.Source.Location).ToVector2() * scale;
+            var scale = area.Size() / chunk.ViewSize.ToVector2();
+            var position = area.TopLeft() + (chunk.Offset + chunk.Source.Location).ToVector2() * scale;
             {
                 CopyMask(waterMask, ownedWaterMask.Target, position, chunk.Source, scale);
                 CopyMask(depthMask, ownedDepthMask.Target, position, chunk.Source, scale);
@@ -37,7 +35,7 @@ partial class WaterReflections
             onFirstChunk = false;
         }
 
-        private void CopyMask(Texture2D source, RenderTarget2D target, Vector2 position, Rectangle bounds, float scale)
+        private void CopyMask(Texture2D source, RenderTarget2D target, Vector2 position, Rectangle bounds, Vector2 scale)
         {
             using var scope = target.Scope(clearColor: onFirstChunk ? Color.Transparent : null);
 

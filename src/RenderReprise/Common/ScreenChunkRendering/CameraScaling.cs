@@ -1,6 +1,7 @@
 ﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using MonoMod.Cil;
+using Terraria;
 using Terraria.Graphics.Capture;
 
 namespace RenderReprise.Common;
@@ -51,32 +52,36 @@ internal static class CameraScaling
             return false;
         }
 
-        // Vanilla specifically rounds the origin and width independently which
-        // can leave pixels unaccounted for at the edges, so we need to make
-        // sure the output and scale sizes are aligned.
-        var destination = camera._scaledFrameBuffer.Bounds;
-        var selection = camera._activeSettings.Area;
-        var area = chunk.Area;
-        var scaled = chunk.ScaledArea;
-
-        if (area.Right == selection.Right)
-        {
-            scaled.Width = int.Min(destination.Width, camera._outputImageSize.Width - scaled.X);
-        }
-
-        if (area.Bottom == selection.Bottom)
-        {
-            scaled.Height = int.Min(destination.Height, camera._outputImageSize.Height - scaled.Y);
-        }
-
+        var scaled = GetScaledArea(camera, chunk.Area);
         if (scaled != chunk.ScaledArea)
         {
-            chunk = new CaptureCamera.CaptureChunk(area, scaled);
+            chunk = new CaptureCamera.CaptureChunk(chunk.Area, scaled);
         }
 
-        destination.Width = scaled.Width;
-        destination.Height = scaled.Height;
+        var destination = new Rectangle(0, 0, scaled.Width, scaled.Height);
         camera._spriteBatch.Draw(camera._frameBuffer, destination, source, Color.White);
         return true;
+    }
+
+    public static Rectangle GetScaledArea(CaptureCamera camera, Rectangle area)
+    {
+        var captureSelection = camera._activeSettings.Area;
+        var selectionSize = captureSelection.Size() * 16f;
+        var captureScale = float.Min(1f, CaptureCamera.MAX_IMAGE_SIZE / float.Max(selectionSize.X, selectionSize.Y));
+        var captureOffset = (area.Location - captureSelection.Location).ToVector2() * (16f * captureScale);
+        var captureSize = area.Size() * (16f * captureScale);
+        var scaledArea = new Rectangle((int)captureOffset.X, (int)captureOffset.Y, (int)captureSize.X, (int)captureSize.Y);
+        var targetBuffer = camera._scaledFrameBuffer;
+        if (area.Right == captureSelection.Right)
+        {
+            scaledArea.Width = int.Min(targetBuffer.Width, camera._outputImageSize.Width - scaledArea.X);
+        }
+
+        if (area.Bottom == captureSelection.Bottom)
+        {
+            scaledArea.Height = int.Min(targetBuffer.Height, camera._outputImageSize.Height - scaledArea.Y);
+        }
+
+        return scaledArea;
     }
 }
