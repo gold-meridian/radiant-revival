@@ -2,7 +2,6 @@
 using Microsoft.Xna.Framework.Graphics;
 using MonoMod.Cil;
 using System;
-using System.Diagnostics;
 using System.Reflection;
 using RenderReprise.Common;
 using Terraria;
@@ -19,39 +18,16 @@ namespace RadiantRevival.Common.Rendering.Liquids;
 [Autoload(Side = ModSide.Client)]
 public static class FakeDepthBufferSystem
 {
-    private readonly struct InterceptionScope : IDisposable
-    {
-        private readonly float previousDepthValue;
-
-        public InterceptionScope(float depthValue)
-        {
-            previousDepthValue = FakeDepthBufferSystem.depthValue;
-            FakeDepthBufferSystem.depthValue = depthValue;
-            interceptionScopeDepth++;
-        }
-
-        public readonly void Dispose()
-        {
-            depthValue = previousDepthValue;
-            interceptionScopeDepth--;
-            Debug.Assert(interceptionScopeDepth >= 0);
-        }
-    }
-
     private static RenderTarget2D? scene;
 
     private static int startupDelay;
 
-    private static int interceptionScopeDepth;
-
     private static float depthValue;
 
-    private static InterceptionScope activeScope;
-
     /// <summary>
-    ///     Whether a depth buffer interceptions is active currently or not.
+    ///     Whether the current draw contributes to the depth buffer.
     /// </summary>
-    public static bool InterceptionActive => interceptionScopeDepth >= 1;
+    public static bool InterceptionActive => depthValue > 0f;
 
 #pragma warning disable CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
     /// <summary>
@@ -92,7 +68,6 @@ public static class FakeDepthBufferSystem
     //       necessity of the safeguards here are dubious.
     private static void ResetDepth()
     {
-        interceptionScopeDepth = 0;
         depthValue = 0f;
         scene = Graphics.Device.renderTargetCount == 1 ? Graphics.Device.renderTargetBindings[0].RenderTarget as RenderTarget2D : null;
 
@@ -124,6 +99,13 @@ public static class FakeDepthBufferSystem
         c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DrawProjectiles)));
         Exit(c);
 
+        // Camera mode can jump to the end of entry drawing directly from
+        // PostDrawTiles so ensure it's always cleared here.
+        var afterEntities = c.Clone();
+        afterEntities.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DrawDust)));
+        afterEntities.MoveAfterLabels();
+        Exit(afterEntities);
+
         // Players.
         c.GotoNext(MoveType.Before, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DrawPlayers_AfterProjectiles)));
         Enter(c, 0.35f);
@@ -153,25 +135,23 @@ public static class FakeDepthBufferSystem
         var c = new ILCursor(il);
 
         // Walls and DrawBlack (beloathed).
-        c.GotoNext(MoveType.Before, i => i.MatchCallOrCallvirt<Main>(nameof(Main.CacheProjDraws)));
         Enter(c, 0.1f);
-        c.GotoNext(MoveType.Before, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DrawWoF)));
-        Exit(c);
 
-        // WoF and other behild-solid-tiles stuff.
+        c.GotoNext(MoveType.Before, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DrawWoF)));
+
+        // WoF and other behind-solid-tiles stuff.
         Enter(c, 0.15f);
-        c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DrawCachedNPCs)));
-        Exit(c);
 
         // Non-solid tiles.
+        c.GotoNext(MoveType.Before, i => i.MatchLdarg0(), i => i.MatchCallOrCallvirt<Main>(nameof(Main.DoDraw_Tiles_NonSolid)));
+        c.MoveAfterLabels();
         Enter(c, 0.2f);
-        c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DoDraw_Tiles_NonSolid)));
-        c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt<SpriteBatch>(nameof(SpriteBatch.End)));
-        Exit(c);
 
         // NPCs and solid tiles.
+        c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt<SpriteBatch>(nameof(SpriteBatch.End)));
         Enter(c, 0.25f);
-        c.GotoNext(MoveType.After, i => i.MatchCallOrCallvirt<Main>(nameof(Main.DoDraw_DrawNPCsOverTiles)));
+        c.GotoNext(MoveType.Before, i => i.MatchRet());
+        c.MoveAfterLabels();
         Exit(c);
     }
 
@@ -251,17 +231,18 @@ public static class FakeDepthBufferSystem
 
     private static void Enter(ILCursor c, float depth)
     {
-        c.EmitDelegate(
-            () =>
+        c.EmitLdcR4(depth);
+        c.EmitStaticDelegateUnsafe(
+            static (float value) =>
             {
-                activeScope = new InterceptionScope(depth);
+                depthValue = value;
             }
         );
     }
 
     private static void Exit(ILCursor c)
     {
-        c.EmitDelegate(activeScope.Dispose);
+        Enter(c, 0f);
     }
 
     private static void InterceptSpritebatchShader(Action<SpriteBatch, Texture, int, int> orig, SpriteBatch self, Texture texture, int baseSprite, int batchSize)
