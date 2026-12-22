@@ -61,7 +61,7 @@ public static class RainReflections
         Color color
     )
     {
-        if (!ChunkedWorldRenderer.ShouldDrawEntities || !Rain.Active || !ScreenFilterPass.TryBegin(ScreenFilterPass.Effect.RainReflections))
+        if (!ChunkedWorldRenderer.ShouldDrawEntities || !Rain.Active)
         {
             return false;
         }

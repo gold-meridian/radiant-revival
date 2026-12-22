@@ -30,11 +30,6 @@ public static class SunLensFlare
         RenderTarget2D screenSwap
     )
     {
-        if (!ScreenFilterPass.TryBegin(ScreenFilterPass.Effect.LensFlare))
-        {
-            return false;
-        }
-
         try
         {
             ShouldDrawFlare = true;

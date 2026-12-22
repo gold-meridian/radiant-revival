@@ -698,7 +698,7 @@ public static class Rain
         Color color
     )
     {
-        if (Main.gameMenu || !ChunkedWorldRenderer.ShouldDrawEntities || activeParticles <= 0 || !ScreenFilterPass.TryBegin(ScreenFilterPass.Effect.Rain))
+        if (Main.gameMenu || !ChunkedWorldRenderer.ShouldDrawEntities || activeParticles <= 0)
         {
             return false;
         }

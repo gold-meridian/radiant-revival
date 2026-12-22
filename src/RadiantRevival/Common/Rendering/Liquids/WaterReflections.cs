@@ -191,7 +191,7 @@ public static partial class WaterReflections
     [ScreenFilter(EffectPriority.VeryLow)]
     internal static bool ApplyShader(SpriteBatch sb, GraphicsDevice device, RenderTarget2D screen, RenderTarget2D screenSwap, Color color)
     {
-        if (Main.gameMenu || !ScreenFilterPass.TryBegin(ScreenFilterPass.Effect.WaterReflections))
+        if (Main.gameMenu)
         {
             return false;
         }
