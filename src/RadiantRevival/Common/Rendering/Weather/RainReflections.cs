@@ -50,7 +50,15 @@ public static class RainReflections
 
     private const int max_reflection_length = 16;
 
-    private static Vector2 priorScreenPosition;
+    private static RenderTarget2D? previousMap;
+    private static Vector2 previousOrigin;
+    private static Vector2 previousZoom;
+
+    [ModSystemHooks.ClearWorld]
+    private static void ClearHistory()
+    {
+        previousMap = null;
+    }
 
     [ScreenFilter(EffectPriority.Low)]
     private static bool ApplyShader(
@@ -61,6 +69,12 @@ public static class RainReflections
         Color color
     )
     {
+        if (!Rain.Active && ChunkedWorldRenderer.CurrentCapture is null)
+        {
+            ClearHistory();
+            return false;
+        }
+
         if (!ChunkedWorldRenderer.ShouldDrawEntities || !Rain.Active)
         {
             return false;
@@ -74,13 +88,28 @@ public static class RainReflections
 
         var deltaTime = (float)Main.gameTimeCache.ElapsedGameTime.TotalSeconds * 60f;
 
-        var fadeSpeed = 0.04f * deltaTime;
+        var view = Main.GameViewMatrix;
+        var zoom = view.RenderZoom;
+        var zoomedOut = zoom.X < 1f || zoom.Y < 1f;
+        var origin = zoomedOut ? Main.Camera.ScaledPosition : Main.screenPosition;
+        var mapZoom = zoomedOut ? zoom : Vector2.One;
+        var transform = zoomedOut && ChunkedWorldRenderer.GetCompositeLayer(Main.tileTarget) is null
+            ? view.ZoomMatrix
+            : Matrix.Identity;
+
+        var capturing = ChunkedWorldRenderer.CurrentCapture is not null;
+        using var temporary = capturing
+            ? RenderTargetPool.Shared.Rent(device, screen.Width, screen.Height, RenderTargetDescriptor.Default with { Format = SurfaceFormat.HalfVector2 })
+            : null;
+        var map = temporary?.Target ?? DistanceMap.Target;
+        var hasHistory = !capturing && map == previousMap && mapZoom == previousZoom;
+        var movement = hasHistory ? (previousOrigin - origin) * mapZoom : Vector2.Zero;
+        var fadeSpeed = hasHistory ? float.Min(1f, 0.04f * deltaTime) : 1f;
 
         device.SetRenderTarget(screenSwap);
         device.Clear(Color.Transparent);
 
-        // Draw tileTarget to a screen target to make the UVs a little nicer for the distance shader
-        sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, Matrix.Identity);
+        sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone, null, transform);
         {
             var tilePosition = Rain.TileOffset;
 
@@ -90,18 +119,18 @@ public static class RainReflections
 
             processorShader.Parameters.FadeSpeed = fadeSpeed;
 
-            processorShader.Parameters.RainMaskOffset = direction;
+            processorShader.Parameters.RainMaskOffset = direction - Rain.MaskPixelOffset * 0.5f;
             processorShader.Parameters.RainMask = new HlslSampler2D
             {
                 Sampler = SamplerState.PointClamp,
                 Texture = Rain.MaskTarget.Target,
             };
 
-            processorShader.Parameters.ScreenPositionDifference = priorScreenPosition - Main.screenPosition;
+            processorShader.Parameters.ScreenPositionDifference = movement;
             processorShader.Parameters.DistanceMap = new HlslSampler2D
             {
                 Sampler = SamplerState.PointClamp,
-                Texture = DistanceMap.Target,
+                Texture = map,
             };
 
             processorShader.Apply();
@@ -110,7 +139,7 @@ public static class RainReflections
         }
         sb.End();
 
-        device.SetRenderTarget(DistanceMap.Target);
+        device.SetRenderTarget(map);
         device.Clear(Color.Transparent);
 
         sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend);
@@ -119,7 +148,7 @@ public static class RainReflections
 
             distanceShader.Parameters.SampleCount = max_reflection_length;
             distanceShader.Parameters.SampleDistance = distance;
-            distanceShader.Parameters.ScreenPositionDifference = priorScreenPosition - Main.screenPosition;
+            distanceShader.Parameters.ScreenPositionDifference = movement;
             distanceShader.Parameters.FadeSpeed = fadeSpeed;
 
             distanceShader.Apply();
@@ -136,10 +165,11 @@ public static class RainReflections
             reflectionsShader.Parameters.DistanceMap = new HlslSampler2D
             {
                 Sampler = SamplerState.PointClamp,
-                Texture = DistanceMap.Target,
+                Texture = map,
             };
 
-            reflectionsShader.Parameters.DrawZoom = Rain.DrawZoom;
+            reflectionsShader.Parameters.MapScale = mapZoom / zoom;
+            reflectionsShader.Parameters.MapOffset = zoomedOut ? Vector2.Zero : view.Translation / screen.Size();
             reflectionsShader.Parameters.Intensity = intensity;
 
             reflectionsShader.Apply();
@@ -148,9 +178,11 @@ public static class RainReflections
         }
         sb.End();
 
-        if (ChunkedWorldRenderer.CanAdvanceAnimations)
+        if (!capturing)
         {
-            priorScreenPosition = Main.screenPosition;
+            previousMap = map;
+            previousZoom = mapZoom;
+            previousOrigin = origin;
         }
 
         return true;
