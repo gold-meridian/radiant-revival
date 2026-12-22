@@ -57,11 +57,17 @@ public static class AmbientOcclusion
 
     public sealed class WallRenderer : IVanillaPipelineStep
     {
-        public List<WorldSceneLayerTarget> Inputs => [Main.wallTarget, Main.tileTarget];
+        public List<WorldSceneLayerTarget> Inputs => [Main.wallTarget];
 
         public List<WorldSceneLayerTarget> Apply(in VanillaTargetRendererContext ctx)
         {
-            RenderToWallTarget(ctx.WorldSceneTargetSwap);
+            var position = Main.tileTarget.Position;
+
+            // Align half-resolution grid to even world pixels.
+            var offset = new Vector2(-((int)position.X & 1), -((int)position.Y & 1)) * 0.5f;
+            BlurTiles(offset);
+
+            RenderToWallTarget(ctx.WorldSceneTargetSwap, offset);
             return [Main.wallTarget];
         }
     }
@@ -70,16 +76,8 @@ public static class AmbientOcclusion
 
     private static RenderTargetLease BlurTargetSwap => Data.Instance.BlurTargetSwap;
 
-    [OnLoad]
-    private static void Load()
+    private static void BlurTiles(Vector2 offset)
     {
-        On_Main.RenderTiles += RenderTiles_BlurTarget;
-    }
-
-    private static void RenderTiles_BlurTarget(On_Main.orig_RenderTiles orig, Main self)
-    {
-        orig(self);
-
         var horizShader = Data.Instance.HorizontalShader;
         var vertShader = Data.Instance.VerticalShader;
 
@@ -88,8 +86,7 @@ public static class AmbientOcclusion
 
         const int sample_count = 16;
 
-        var screenSize = new Vector2(Main.screenWidth, Main.screenHeight);
-        var blurSize = new Vector2(16f) / screenSize;
+        var blurSize = new Vector2(16f) / Main.tileTarget.Texture.Size();
 
         using (BlurTargetSwap.Scope(clearColor: Color.Transparent))
         {
@@ -100,13 +97,7 @@ public static class AmbientOcclusion
 
             sb.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise, horizShader.Shader);
             {
-                var tilePos = Main.wallTarget.Position;
-                var tileOffset = new Vector2(
-                    IsIntegerOdd(tilePos.X) ? -0.5f : 0,
-                    IsIntegerOdd(tilePos.Y) ? -0.5f : 0
-                );
-
-                sb.Draw(Main.tileTarget.Texture, tileOffset, null, Color.White, 0, Vector2.Zero, 0.5f, SpriteEffects.None, 0f);
+                sb.Draw(Main.tileTarget.Texture, offset, null, Color.White, 0, Vector2.Zero, 0.5f, SpriteEffects.None, 0f);
             }
             sb.End();
         }
@@ -124,27 +115,15 @@ public static class AmbientOcclusion
             }
             sb.End();
         }
-
-        return;
-
-        static bool IsIntegerOdd(float f)
-        {
-            return (int)f % 2 == 1;
-        }
     }
 
-    private static void RenderToWallTarget(RenderTargetLease wallTargetSwap)
+    private static void RenderToWallTarget(RenderTargetLease wallTargetSwap, Vector2 offset)
     {
         var sb = Main.spriteBatch;
 
         using (wallTargetSwap.Scope(clearColor: Color.Transparent))
         {
-            var wallPos = Main.wallTarget.Position;
-            var tileOffset = new Vector2(
-                IsIntegerOdd(wallPos.X) ? -0.5f : 0,
-                IsIntegerOdd(wallPos.Y) ? -0.5f : 0
-            );
-
+            var tileOffset = (Main.wallTarget.Position - Main.tileTarget.Position) * 0.5f + offset;
             var color = Color.Black * 0.36f;
             var maskShader = Data.Instance.MaskShader;
             maskShader.Parameters.OcclusionColor = color.ToVector4();
@@ -152,7 +131,7 @@ public static class AmbientOcclusion
             maskShader.Parameters.TileTexture = new HlslSampler2D
             {
                 Texture = BlurTarget.Target,
-                Sampler = SamplerState.PointClamp,
+                Sampler = SamplerState.LinearClamp,
             };
             maskShader.Apply();
 
@@ -166,13 +145,6 @@ public static class AmbientOcclusion
             sb.Begin();
             sb.Draw(wallTargetSwap.Target, Vector2.Zero, Color.White);
             sb.End();
-        }
-
-        return;
-
-        static bool IsIntegerOdd(float f)
-        {
-            return (int)f % 2 == 1;
         }
     }
 }
