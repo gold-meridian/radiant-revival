@@ -122,7 +122,10 @@ partial class LightingEngine
             orig(self);
 
             var data = self.Data ??= new LegacyLightingData { ExposedLightMap = new LightMap() };
-            data.ExposedLightMap.SetSize(self._lightMap.Width, self._lightMap.Height);
+            
+            // Use _states array instead of _lightMap since Rebuild can shrink
+            // the latter while it always retains the former.
+            data.ExposedLightMap.SetSize(self._states.Length, self._states[0].Length);
         };
 
         On_LegacyLighting.ProcessArea += (orig, self, area) =>
@@ -132,68 +135,22 @@ partial class LightingEngine
             if (self.Data is not { } data)
             {
                 self.Data = data = new LegacyLightingData { ExposedLightMap = new LightMap() };
-                data.ExposedLightMap.SetSize(self._lightMap.Width, self._lightMap.Height);
+                
+                // Use _states array instead of _lightMap since Rebuild can shrink
+                // the latter while it always retains the former.
+                data.ExposedLightMap.SetSize(self._states.Length, self._states[0].Length);
             }
 
-            var unscaledSize = self._camera.UnscaledSize;
-            var offscreenTiles = Lighting.OffScreenTiles * 2;
-            var maxLightArrayX = (int)unscaledSize.X / 16 + offscreenTiles;
-            var maxLightArrayY = (int)unscaledSize.Y / 16 + offscreenTiles;
-            var unscaledPosition = self._camera.UnscaledPosition;
-            var num = (int)Math.Floor(unscaledPosition.X / 16f) - self._scrX;
-            var num2 = (int)Math.Floor(unscaledPosition.Y / 16f) - self._scrY;
-            if (num > 16)
+            // ProcessArea already accounts for camera movement so we can read
+            // from _states directly here without extra calculations.
+            var width = self._expandedRectRight - self._expandedRectLeft;
+            var height = self._expandedRectBottom - self._expandedRectTop;
+            for (var x = 0; x < width; x++)
             {
-                num = 0;
-            }
-
-            if (num2 > 16)
-            {
-                num2 = 0;
-            }
-
-            var xStart = 0;
-            var num4 = maxLightArrayX;
-            var yStart = 0;
-            var num6 = maxLightArrayY;
-            if (num < 0)
-            {
-                xStart -= num;
-            }
-            else
-            {
-                num4 -= num;
-            }
-
-            if (num2 < 0)
-            {
-                yStart -= num2;
-            }
-            else
-            {
-                num6 -= num2;
-            }
-
-            var xEnd = num4;
-            if (self._states.Length <= xEnd + num)
-            {
-                xEnd = self._states.Length - num - 1;
-            }
-
-            for (var x = xStart; x < xEnd; x++)
-            {
-                LegacyLighting.LightingState[] row = self._states[x];
-                LegacyLighting.LightingState[] array4 = self._states[x + num];
-                var yEnd = num6;
-                if (array4.Length <= yEnd + num)
+                var column = self._states[x];
+                for (var y = 0; y < height; y++)
                 {
-                    yEnd = array4.Length - num2 - 1;
-                }
-
-                for (var y = yStart; y < yEnd; y++)
-                {
-                    var state = row[y];
-                    data.ExposedLightMap[x, y] = state.ToVector3();
+                    data.ExposedLightMap[x, y] = column[y].ToVector3();
                 }
             }
         };
