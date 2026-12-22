@@ -258,8 +258,8 @@ public static class Rain
                 );
                 waterOffset += (waterPos - tilePos) * 0.5f;
 
-                var stepCount = Math.Min(tileTexture.Width / (direction.X + float.Epsilon), tileTexture.Height / direction.Y);
-                stepCount = Math.Abs(stepCount);
+                var startY = float.Min(tileOffset.Y, waterOffset.Y);
+                var stepCount = (MaskTargetSwap.Target.Height - startY) / direction.Y;
 
                 for (var i = 0; i <= stepCount; i++)
                 {
