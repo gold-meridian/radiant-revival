@@ -117,6 +117,31 @@ partial class LightingEngine
             DebugDrawLightmap(Main.spriteBatch);
         };
     }
+    
+    /// <summary>
+    ///     Creates a transformation that maps screen pixels to UV coordinates
+    ///     in the padded, unscaled tile buffer.
+    /// </summary>
+    /// <returns>
+    ///     Multiply by XY, then add ZW.
+    /// </returns>
+    public static Vector4 GetTileSpaceTransform(Vector2? drawOffset = null, float? drawZoom = null, bool? flipScreen = null)
+    {
+        var view = Main.GameViewMatrix;
+        var scale = drawZoom is { } zoom ? new Vector2(zoom) : Vector2.One / view.RenderZoom;
+        var translation = drawZoom.HasValue ? Main.ScreenSize.ToVector2() * (Vector2.One - scale) * 0.5f : view.Translation;
+        if (flipScreen ?? view.Effects.HasFlag(SpriteEffects.FlipVertically))
+        {
+            scale.Y = -scale.Y;
+            translation.Y = Main.screenHeight - translation.Y;
+        }
+
+        var position = Main.screenPosition;
+        var offset = drawOffset ?? position - (position / 16f).Floor() * 16f;
+        var size = TileSpaceBuffer.Target.Size() * 16f;
+        var origin = (translation + offset + new Vector2(BufferOffscreenTileRange * 16)) / size;
+        return new Vector4(scale / size, origin.X, origin.Y);
+    }
 
     public static unsafe void PopulateTileSpaceBuffer(bool scaleToView = false)
     {
@@ -129,7 +154,7 @@ partial class LightingEngine
         }
 
         var step = scaleToView ? Vector2.One / Main.GameViewMatrix.RenderZoom : Vector2.One;
-        var origin = scaleToView ? Main.Camera.ScaledPosition / 16f + step * 0.5f : Main.screenPosition / 16f;
+        var origin = scaleToView ? Main.Camera.ScaledPosition / 16f + step * 0.5f : (Main.screenPosition / 16f).Floor();
         {
             origin -= step * BufferOffscreenTileRange;
         }
@@ -203,7 +228,7 @@ partial class LightingEngine
                 Main.GameViewMatrix.TransformationMatrix
             );
 
-            var offset = new Vector2(Main.screenPosition.X % 16, Main.screenPosition.Y % 16);
+            var offset = Main.screenPosition - (Main.screenPosition / 16f).Floor() * 16f;
             sb.Draw(
                 TileSpaceBuffer.Target,
                 new Vector2(-BufferOffscreenTileRange * 16) - offset,

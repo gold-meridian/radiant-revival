@@ -3,22 +3,10 @@
 sampler2D Texture : register(s0);
 sampler2D LightMap : register(s1);
 
-#define TILE_SIZE (16.0)
-#define OFFSCREEN_PADDING (offscreen_tiles * TILE_SIZE)
-
 #define DOGSHIT_SLOP 0
 
-TEXTURE_SIZE(LightingBufferSize, 1);
-SCREEN_SIZE(ScreenSize);
-SCREEN_POSITION(ScreenPosition);
-
-float OffscreenTiles;
+float4 LightMapTransform;
 float GlobalBrightness;
-
-// For cases where manual adjustment is needed.
-float2 DrawOffset;
-float DrawZoom;
-bool DrawFlipped;
 
 #if DOGSHIT_SLOP
 float luminance(float3 c)
@@ -58,23 +46,11 @@ float3 compute_normal(float2 uv)
 float4 SmoothLightingShaderFragment(float2 svPos : SV_POSITION, float2 textureUv : TEXCOORD0, float4 color : COLOR0) : COLOR0
 {
     float4 albedo = tex2D(Texture, textureUv) * color;
-    
-    svPos.y *= DrawFlipped ? -1 : 1;
-    svPos.y += ScreenSize.y * DrawFlipped;
-    
-    float2 screenPosTiles = (svPos + DrawOffset / DrawZoom) / TILE_SIZE;
-    screenPosTiles += OffscreenTiles;
-    float2 lightUv = screenPosTiles / LightingBufferSize;
-    {
-        // Center and apply zoom.
-        lightUv -= 0.5;
-        lightUv *= DrawZoom;
-        lightUv += 0.5;
-    }
-    
+
+    float2 lightUv = svPos * LightMapTransform.xy + LightMapTransform.zw;
     float3 light = tex2D(LightMap, lightUv).rgb;
     light = saturate(light * GlobalBrightness);
-    
+
 #if DOGSHIT_SLOP
     float3 normal = compute_normal(textureUv);
     float3 light_dir = normalize(float3(0.4, -0.6, 1.0));
@@ -82,16 +58,16 @@ float4 SmoothLightingShaderFragment(float2 svPos : SV_POSITION, float2 textureUv
     float3 diffuse = saturate(n_dot_l * 0.7 + 0.3);
     float ambient = 0.0;
     light *= ambient + diffuse;
-    
+
     float rim = pow(1.0 - saturate(dot(normal, float3(0,0,1))), 2.0);
     light += rim * 0.25;
-    
+
     float3 viewDir = float3(0, 0, 1);
     float3 halfDir = normalize(light_dir + viewDir);
     float spec = pow(saturate(dot(normal, halfDir)), 32.0);
     light += spec * 0.3;
 #endif
-    
+
     return float4(albedo.rgb * light, albedo.a);
 }
 
