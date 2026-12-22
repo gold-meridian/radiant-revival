@@ -43,11 +43,6 @@ public static class FakeDepthBufferSystem
 
         IL_Main.DoDraw += PlaceScopes_General;
         IL_Main.DoDraw_WallsTilesNPCs += PlaceScopes_WallsTilesNpcs;
-        On_Main.RenderTiles += PreserveRtStateProperty_Tiles;
-        On_Main.RenderTiles2 += PreserveRtStateProperty_Tiles2;
-        On_Main.RenderWater += PreserveRtStateProperty_Water;
-        On_Main.RenderWalls += PreserveRtStateProperty_Walls;
-        On_Main.RenderBackground += PreserveRtStateProperty_RenderBackground;
         On_Main.DrawPlayers_AfterProjectiles += WorkWithPlayers;
         MonoModHooks.Add(typeof(SpriteBatch).GetMethod(nameof(SpriteBatch.DrawPrimitives), BindingFlags.NonPublic | BindingFlags.Instance), InterceptSpritebatchShader);
         ChunkedWorldRenderer.OnChunkRendered += CompositeDepth;
@@ -64,8 +59,6 @@ public static class FakeDepthBufferSystem
         ChunkedWorldRenderer.CompositeChunk(DepthBuffer.Target);
     }
 
-    // TODO: This is to ensure each chunk draws only into its own scene, but the
-    //       necessity of the safeguards here are dubious.
     private static void ResetDepth()
     {
         depthValue = 0f;
@@ -155,64 +148,6 @@ public static class FakeDepthBufferSystem
         Exit(c);
     }
 
-    private static void PreserveBindings(RenderTargetBinding[] bindings)
-    {
-        foreach (var binding in bindings)
-        {
-            if (binding.RenderTarget is not RenderTarget2D rt)
-            {
-                continue;
-            }
-
-            rt.RenderTargetUsage = RenderTargetUsage.PreserveContents;
-        }
-    }
-
-    private static RenderTargetBinding[] GetAndPreserveCurrentBindings()
-    {
-        var bindings = Main.instance.GraphicsDevice.GetRenderTargets();
-        {
-            PreserveBindings(bindings);
-        }
-
-        return bindings;
-    }
-
-    private static void PreserveRtStateProperty_Tiles(On_Main.orig_RenderTiles orig, Main self)
-    {
-        var originalBindings = GetAndPreserveCurrentBindings();
-        orig(self);
-        self.GraphicsDevice.SetRenderTargets(originalBindings);
-    }
-
-    private static void PreserveRtStateProperty_Tiles2(On_Main.orig_RenderTiles2 orig, Main self)
-    {
-        var originalBindings = GetAndPreserveCurrentBindings();
-        orig(self);
-        self.GraphicsDevice.SetRenderTargets(originalBindings);
-    }
-
-    private static void PreserveRtStateProperty_Water(On_Main.orig_RenderWater orig, Main self)
-    {
-        var originalBindings = GetAndPreserveCurrentBindings();
-        orig(self);
-        self.GraphicsDevice.SetRenderTargets(originalBindings);
-    }
-
-    private static void PreserveRtStateProperty_Walls(On_Main.orig_RenderWalls orig, Main self)
-    {
-        var originalBindings = GetAndPreserveCurrentBindings();
-        orig(self);
-        self.GraphicsDevice.SetRenderTargets(originalBindings);
-    }
-
-    private static void PreserveRtStateProperty_RenderBackground(On_Main.orig_RenderBackground orig, Main self)
-    {
-        var originalBindings = GetAndPreserveCurrentBindings();
-        orig(self);
-        self.GraphicsDevice.SetRenderTargets(originalBindings);
-    }
-
     private static void WorkWithPlayers(On_Main.orig_DrawPlayers_AfterProjectiles orig, Main self)
     {
         using var target = RenderTargetPool.Shared.Rent(Graphics.Device, Main.screenWidth, Main.screenHeight);
@@ -248,6 +183,7 @@ public static class FakeDepthBufferSystem
     private static void InterceptSpritebatchShader(Action<SpriteBatch, Texture, int, int> orig, SpriteBatch self, Texture texture, int baseSprite, int batchSize)
     {
         if (startupDelay <= 3 || Main.gameMenu || DepthBuffer is null || !InterceptionActive
+         || self.customEffect is not null || self.sortMode == SpriteSortMode.Immediate
          || scene is null || self.GraphicsDevice.renderTargetCount != 1
          || self.GraphicsDevice.renderTargetBindings[0].RenderTarget != scene)
         {
@@ -255,34 +191,42 @@ public static class FakeDepthBufferSystem
             return;
         }
 
-        var interceptionHappened = false;
-        var gd = self.GraphicsDevice;
-        var originalBindings = GetAndPreserveCurrentBindings();
+        var depth = DepthBuffer.Target;
+        if (scene.Bounds != depth.Bounds || scene.MultiSampleCount != depth.MultiSampleCount)
+        {
+            orig(self, texture, baseSprite, batchSize);
+            return;
+        }
+
+        var device = self.GraphicsDevice;
+        var viewport = device.Viewport;
+        var scissor = device.ScissorRectangle;
+        var projection = Matrix.CreateOrthographicOffCenter(0f, viewport.Width, viewport.Height, 0f, -1f, 1f);
+        var shader = Assets.WaterReflections.DepthBufferShader.Asset.Value;
+        {
+            shader.Parameters["value"].SetValue(depthValue);
+            shader.Parameters["viewProjectionMatrix"].SetValue(self.transformMatrix * projection);
+        }
+
+        var target = scene;
+        var oldUsage = target.RenderTargetUsage;
         try
         {
-            if (self.customEffect is null && self.sortMode != SpriteSortMode.Immediate)
-            {
-                interceptionHappened = true;
+            target.RenderTargetUsage = RenderTargetUsage.PreserveContents;
+            device.SetRenderTargets([target, depth]);
+            device.Viewport = viewport;
+            device.ScissorRectangle = scissor;
 
-                var viewport = self.GraphicsDevice.Viewport;
-                var projection = Matrix.CreateOrthographicOffCenter(0f, viewport.Width, viewport.Height, 0f, -1f, 1f);
-                var shader = Assets.WaterReflections.DepthBufferShader.Asset.Value;
-                shader.Parameters["value"].SetValue(depthValue);
-                shader.Parameters["viewProjectionMatrix"].SetValue(self.transformMatrix * projection);
-                self.customEffect = shader;
-
-                gd.SetRenderTargets([.. originalBindings, DepthBuffer.Target]);
-            }
-
+            self.customEffect = shader;
             orig(self, texture, baseSprite, batchSize);
         }
         finally
         {
-            if (interceptionHappened)
-            {
-                gd.SetRenderTargets(originalBindings);
-                self.customEffect = null;
-            }
+            self.customEffect = null;
+            device.SetRenderTarget(target);
+            target.RenderTargetUsage = oldUsage;
+            device.Viewport = viewport;
+            device.ScissorRectangle = scissor;
         }
     }
 }
