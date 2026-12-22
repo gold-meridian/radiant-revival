@@ -631,7 +631,7 @@ public static class Rain
 
         var chunkIndex = index / bits_per_chunk;
         var bitIndex = index % bits_per_chunk;
-        background_rain_mask[chunkIndex] ^= 1uL << bitIndex;
+        splashes_mask[chunkIndex] |= 1uL << bitIndex;
     }
 #endregion
 
