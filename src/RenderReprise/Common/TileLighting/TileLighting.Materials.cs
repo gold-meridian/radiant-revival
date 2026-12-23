@@ -1,0 +1,189 @@
+﻿using System;
+using System.Linq;
+using System.Reflection;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
+using Mono.Cecil.Cil;
+using MonoMod.Cil;
+using Terraria;
+using Terraria.DataStructures;
+using Terraria.GameContent.Drawing;
+using Terraria.Graphics;
+using Terraria.ModLoader;
+
+namespace RenderReprise.Common;
+
+partial class TileLighting
+{
+    private sealed class TileLayerCapture
+    {
+        public WorldSceneLayerTarget Layer { get; private set; } = null!;
+
+        public bool Solid { get; private set; }
+
+        public bool IsWritingMaterialCodes;
+        public TileDrawInfo? RelightableTile;
+        public float[] MaterialCodesBySprite = [];
+
+        public void Begin(WorldSceneLayerTarget layer, bool solid)
+        {
+            Layer = layer;
+            Solid = solid;
+            Array.Clear(MaterialCodesBySprite);
+        }
+
+        public void End()
+        {
+            RelightableTile = null;
+            Layer = null!;
+        }
+
+        public void MarkQueuedSpriteForRelighting(TileDrawInfo drawInfo, bool usesSliceLighting)
+        {
+            var tileBatch = Main.tileBatch;
+            if (!tileBatch._layeredSortingEnabled || tileBatch._batchCount == 0)
+            {
+                return;
+            }
+
+            ref var batchLayer = ref tileBatch._batches[tileBatch._currentBatchIndex];
+
+            var spriteIndex = batchLayer.NextSprite - 1;
+            if (RelightableTile != drawInfo
+             || tileBatch._passTextures[batchLayer.Texture] != drawInfo.drawTexture
+             || !usesSliceLighting && tileBatch._spriteDataQueue[spriteIndex].Colors.TopLeftColor != drawInfo.finalColor)
+            {
+                return;
+            }
+
+            if (spriteIndex >= MaterialCodesBySprite.Length)
+            {
+                Array.Resize(ref MaterialCodesBySprite, tileBatch._spriteDataQueue.Length);
+            }
+
+            MaterialCodesBySprite[spriteIndex] = 1;
+        }
+    }
+
+    [OnLoad]
+    private static void ApplyMaterialHooks()
+    {
+        IL_TileDrawing.DrawSingleTile += DrawSingleTile_IdentifyRelightableTile;
+
+        IL_TileDrawing.DrawBasicTile += MarkRelightableTileDraws;
+        IL_TileDrawing.DrawSingleTile_SlicedBlock += MarkRelightableTileDraws;
+
+        MonoModHooks.Modify(
+            typeof(TileBatch).GetMethod(nameof(TileBatch.FillVertexBuffer), BindingFlags.Instance | BindingFlags.NonPublic, [typeof(Texture2D), typeof(TileBatch.SpriteData[]), typeof(int), typeof(int), typeof(int)])!,
+            FillVertexBuffer_WriteMaterialCodes
+        );
+    }
+
+    private static void DrawSingleTile_IdentifyRelightableTile(ILContext il)
+    {
+        var c = new ILCursor(il);
+
+        // I want to cache/pool TileDrawInfo later so explicitly find the local
+        // variable.
+        var drawInfoLocal = VariableIndex.Invalid;
+        c.GotoNext(
+            x => x.MatchLdloc(out drawInfoLocal),
+            x => x.MatchLdfld<TileDrawInfo>(nameof(TileDrawInfo.tileCache))
+        );
+
+        // Save original tile light.
+        var originalTileLight = c.AddVariable<Color>();
+        c.GotoNext(MoveType.Before, x => x.MatchStfld<TileDrawInfo>(nameof(TileDrawInfo.tileLight)));
+        c.EmitDup();
+        c.EmitStloc(originalTileLight);
+
+        // Before drawing, compare old tile light.
+        c.GotoNext(MoveType.Before, x => x.MatchCallOrCallvirt<TileDrawing>(nameof(TileDrawing.DrawBasicTile)));
+        c.EmitLdloc((int)drawInfoLocal);
+        c.EmitLdloc(originalTileLight);
+        c.EmitStaticDelegateUnsafe(IdentifyRelightableTile);
+        return;
+
+        static void IdentifyRelightableTile(TileDrawInfo drawInfo, Color originalTileLight)
+        {
+            if (activeCapture is not { } layerCapture)
+            {
+                return;
+            }
+
+            layerCapture.RelightableTile = null;
+
+            var tile = drawInfo.tileCache;
+            if (tile.IsTileFullbright || tile.IsActuated || drawInfo.tileLight != originalTileLight || TileDrawing.ShouldTileShine(drawInfo.typeCache, tile.TileFrameX))
+            {
+                return;
+            }
+
+            if (drawInfo.colorTint == Color.White && drawInfo.finalColor == originalTileLight)
+            {
+                layerCapture.RelightableTile = drawInfo;
+            }
+        }
+    }
+
+    private static void MarkRelightableTileDraws(ILContext il)
+    {
+        var c = new ILCursor(il);
+        var drawInfoParameter = c.Method.Parameters.Single(x => x.ParameterType.FullName == typeof(TileDrawInfo).FullName);
+
+        while (c.TryGotoNext(x => x.MatchLdfld<TileDrawInfo>(nameof(TileDrawInfo.finalColor)) || x.MatchCall<TileDrawing>(nameof(TileDrawing.GetFinalLight))))
+        {
+            if (c.Next is null)
+            {
+                break;
+            }
+
+            var usesSliceLighting = c.Next.MatchCall<TileDrawing>(nameof(TileDrawing.GetFinalLight));
+            c.GotoNext(MoveType.After, x => x.MatchCallOrCallvirt<TileBatch>(nameof(TileBatch.Draw)));
+            c.EmitLdarg(drawInfoParameter);
+            c.EmitLdcI4(usesSliceLighting ? 1 : 0);
+            c.EmitStaticDelegateUnsafe(MarkLastTileDraw);
+        }
+
+        return;
+
+        static void MarkLastTileDraw(TileDrawInfo drawInfo, bool usesSliceLighting)
+        {
+            activeCapture?.MarkQueuedSpriteForRelighting(drawInfo, usesSliceLighting);
+        }
+    }
+
+    private static void FillVertexBuffer_WriteMaterialCodes(ILContext il)
+    {
+        var c = new ILCursor(il);
+        c.GotoNext(MoveType.AfterLabel, x => x.MatchRet());
+        c.MoveAfterLabels();
+        c.EmitLdarg0(); // this
+        c.EmitLdarg3(); // offset
+        c.EmitLdarg(4); // count
+        c.EmitLdarg(5); // vbSpriteOffset
+        c.EmitStaticDelegateUnsafe(WriteMaterialCodesToVertices);
+        return;
+
+        static void WriteMaterialCodesToVertices(TileBatch tileBatch, int sourceSpriteOffset, int spriteCount, int vertexBufferSpriteOffset)
+        {
+            if (activeCapture is not { IsWritingMaterialCodes: true } layerCapture || tileBatch != Main.tileBatch)
+            {
+                return;
+            }
+
+            var vertices = tileBatch._vertices;
+            for (var i = 0; i < spriteCount && sourceSpriteOffset + i < layerCapture.MaterialCodesBySprite.Length; i++)
+            {
+                var materialCode = layerCapture.MaterialCodesBySprite[sourceSpriteOffset + i];
+                var firstVertex = (vertexBufferSpriteOffset + i) * 4;
+                {
+                    vertices[firstVertex + 0].Position.Z = materialCode;
+                    vertices[firstVertex + 1].Position.Z = materialCode;
+                    vertices[firstVertex + 2].Position.Z = materialCode;
+                    vertices[firstVertex + 3].Position.Z = materialCode;
+                }
+            }
+        }
+    }
+}

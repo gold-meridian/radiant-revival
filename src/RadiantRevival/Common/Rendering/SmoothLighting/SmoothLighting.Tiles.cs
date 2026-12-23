@@ -4,7 +4,6 @@ using Microsoft.Xna.Framework.Input;
 using RadiantRevival.Core;
 using RenderReprise.Common;
 using Terraria;
-using Terraria.Graphics;
 using Terraria.ModLoader;
 
 namespace RadiantRevival.Common;
@@ -78,9 +77,9 @@ internal static class SmoothTileLighting
         TileLighting.OnSceneReady -= LightTiles;
     }
 
-    private static void LightTiles(WorldSceneLayerTarget layer, bool solid, ref Effect? effect)
+    private static void LightTiles(in TileLightingScene scene, ref Effect? effect)
     {
-        if (!Main.keyState.IsKeyDown(Keys.RightShift))
+        if (Main.keyState.IsKeyDown(Keys.RightShift))
         {
             return;
         }
@@ -94,8 +93,8 @@ internal static class SmoothTileLighting
 
         var lightMap = Data.Instance.GetLightMap(export);
         var mapSize = lightMap.Size();
-        var mapScale = layer.Texture.Size() / (mapSize * 16f);
-        var mapOffset = (layer.Position / 16f - area.Location.ToVector2()) / mapSize;
+        var mapScale = scene.Albedo.Size() / (mapSize * 16f);
+        var mapOffset = (scene.Layer.Position / 16f - area.Location.ToVector2()) / mapSize;
         var mapMin = new Vector2(0.5f) / mapSize;
         var mapMax = (new Vector2(area.Width, area.Height) - new Vector2(0.5f)) / mapSize;
 
@@ -108,6 +107,16 @@ internal static class SmoothTileLighting
             {
                 Texture = lightMap,
                 Sampler = SamplerState.LinearClamp,
+            };
+            renderer.Parameters.Independent = new HlslSampler2D
+            {
+                Texture = scene.Independent,
+                Sampler = SamplerState.PointClamp,
+            };
+            renderer.Parameters.Original = new HlslSampler2D
+            {
+                Texture = scene.Original,
+                Sampler = SamplerState.PointClamp,
             };
         }
         renderer.Apply();

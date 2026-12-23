@@ -5,57 +5,49 @@ using Terraria.Graphics;
 
 namespace RenderReprise.Common;
 
+public readonly record struct TileLightingScene(
+    WorldSceneLayerTarget Layer,
+    bool Solid,
+    Texture2D Original,
+    Texture2D Albedo,
+    Texture2D Independent
+);
+
 public static partial class TileLighting
 {
-    public delegate void RenderScene(WorldSceneLayerTarget layer, bool solid, ref Effect? effect);
+    public delegate void RenderScene(in TileLightingScene scene, ref Effect? effect);
 
     public static event RenderScene? OnSceneReady;
 
-    private static WorldSceneLayerTarget? current;
-    private static Buffers? buffers;
+    private static TileLayerCapture? activeCapture;
 
-    [ModSystemHooks.PostSetupContent]
+    [OnLoad]
     private static void ApplyHooks()
     {
-        // TODO: Better way of enabling/disabling?
-        if (OnSceneReady is null)
-        {
-            return;
-        }
-
-        buffers = new Buffers();
-        Main.OnRenderTargetsReleased += buffers.Dispose;
         On_Main.DrawTiles += DrawTiles_CaptureSceneLayer;
-        On_TileDrawingBase.RestartLayeredBatch += RestartLayeredBatch_Render;
+        On_TileDrawingBase.RestartLayeredBatch += RestartLayeredBatch_RenderTileLayer;
     }
 
     [OnUnload]
     private static void Unload()
     {
         OnSceneReady = null;
-        current = null;
-
-        if (buffers is not null)
-        {
-            Main.OnRenderTargetsReleased -= buffers.Dispose;
-            Main.RunOnMainThread(buffers.Dispose);
-            buffers = null;
-        }
+        activeCapture = null;
     }
 
     private static void DrawTiles_CaptureSceneLayer(On_Main.orig_DrawTiles orig, Main self, bool solidLayer, bool intoRenderTargets, int waterStyleOverride)
     {
-        var oldTarget = current;
+        var previousCapture = activeCapture;
         try
         {
-            current = null;
+            activeCapture = null;
 
-            if (oldTarget is null && intoRenderTargets && OnSceneReady is not null)
+            if (previousCapture is null && intoRenderTargets && OnSceneReady is not null)
             {
                 var layer = solidLayer ? Main.tileTarget : Main.tile2Target;
                 if (IsTargetBound(layer))
                 {
-                    current = layer;
+                    activeCapture = Buffers.Instance.BeginCapture(layer, solidLayer);
                 }
             }
 
@@ -63,22 +55,33 @@ public static partial class TileLighting
         }
         finally
         {
-            current = oldTarget;
+            if (previousCapture is null)
+            {
+                Buffers.Instance.EndCapture();
+            }
+
+            activeCapture = previousCapture;
         }
     }
 
     // TODO: Can be inlined!
-    private static void RestartLayeredBatch_Render(On_TileDrawingBase.orig_RestartLayeredBatch orig, TileDrawingBase self)
+    private static void RestartLayeredBatch_RenderTileLayer(On_TileDrawingBase.orig_RestartLayeredBatch orig, TileDrawingBase self)
     {
-        if (current is not { } layer || self != Main.instance.TilesRenderer || !IsTargetBound(layer) || !Main.tileBatch._layeredSortingEnabled || Main.tileBatch._queuedSpriteCount == 0)
+        if (activeCapture is not { } capture || self != Main.instance.TilesRenderer || !IsTargetBound(capture.Layer)
+         || !Main.tileBatch._layeredSortingEnabled || Main.tileBatch._queuedSpriteCount == 0)
         {
             orig(self);
             return;
         }
 
-        current = null;
-        orig(self);
-        buffers?.Render(layer);
+        try
+        {
+            Buffers.Instance.RenderTileLayer(capture, orig, self);
+        }
+        finally
+        {
+            activeCapture = null;
+        }
     }
 
     private static bool IsTargetBound(WorldSceneLayerTarget layer)
