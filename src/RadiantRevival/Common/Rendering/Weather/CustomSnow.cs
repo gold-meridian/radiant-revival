@@ -330,7 +330,8 @@ public static class CustomSnow
 
         var chunkIndex = index.Value / bits_per_chunk;
         var bitIndex = index.Value % bits_per_chunk;
-        activity_bit_chunks[chunkIndex] ^= 1uL << bitIndex;
+        activity_bit_chunks[chunkIndex] |= 1uL << bitIndex;
+        activeSnowflakeCount++;
     }
 
     private static void PrepareBuffers()
