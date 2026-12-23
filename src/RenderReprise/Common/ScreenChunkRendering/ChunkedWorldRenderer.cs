@@ -30,6 +30,8 @@ public static partial class ChunkedWorldRenderer
 
     public static WorldChunk? CurrentChunk => pass?.CurrentChunk;
 
+    public static Vector2 ViewCenter => pass is null ? Main.Camera.Center : pass.Anchor + pass.Viewport.ToVector2() * 0.5f;
+
     // TODO: Split up into more options + more biome options?
     public static CaptureSettings? CurrentCapture => capture?.Settings;
 

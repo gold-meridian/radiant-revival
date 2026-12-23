@@ -29,7 +29,7 @@ partial class ChunkedWorldRenderer
 
         public Rectangle? ScaledArea { get; init; }
 
-        public Vector2 Anchor => settings.CameraSpaceEffects ? screenPosition : settings.Area.Center.ToVector2() * 16f - screenSize.ToVector2() * 0.5f;
+        public Vector2 Anchor => settings.CameraSpaceEffects ? screenPosition : settings.Area.TopLeft() * 16f + settings.Area.Size() * 8f - screenSize.ToVector2() * 0.5f;
 
         public Point Size => new(area.Width * 16, area.Height * 16);
 

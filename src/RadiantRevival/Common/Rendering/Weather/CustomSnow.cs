@@ -150,6 +150,8 @@ public static class CustomSnow
     ///     How many snowflakes are active this frame.
     /// </summary>
     private static int activeSnowflakeCount;
+    private static bool foregroundReady;
+    private static bool chunkedForeground;
 
     /// <summary>
     ///     A consistent CPU-bound cache for the holding
@@ -211,11 +213,48 @@ public static class CustomSnow
     {
         On_Main.DoDraw_WallsTilesNPCs += RenderBackground;
         On_Main.snowing += CreateSnowParticles;
+        
         Main.OnPostDraw += RenderForeground;
+
+        // Camera mode finishes rendering without calling OnPostDraw so do it
+        // here.
+        On_Main.DrawDust += (orig, self) =>
+        {
+            orig(self);
+
+            if (ChunkedWorldRenderer.CurrentCapture is not null && ChunkedWorldRenderer.ShouldDrawEntities && activeSnowflakeCount > 0)
+            {
+                using var scope = Main.spriteBatch.Scope();
+                Render(foreground: true);
+            }
+        };
     }
 
     [OnUnload]
-    private static void Unload() => Main.OnPostDraw -= RenderForeground;
+    private static void Unload()
+    {
+        Main.OnPostDraw -= RenderForeground;
+    }
+
+    private static void RenderForeground(GameTime _)
+    {
+        var ready = foregroundReady;
+        {
+            foregroundReady = false;
+        }
+
+        if (!ready || Main.gamePaused || Main.mapFullscreen || Main.gameMenu)
+        {
+            return;
+        }
+
+        if (chunkedForeground)
+        {
+            LightingEngine.PopulateTileSpaceBuffer(scaleToView: true);
+        }
+
+        Render(foreground: true);
+    }
 
     private static void CreateSnowParticles(On_Main.orig_snowing orig)
     {
@@ -253,6 +292,8 @@ public static class CustomSnow
     [ModSystemHooks.ClearWorld]
     private static void OnClearWorld()
     {
+        activeSnowflakeCount = 0;
+        foregroundReady = false;
         for (var i = 0; i < activity_bit_chunks.Length; i++)
             activity_bit_chunks[i] = 0uL;
     }
@@ -371,11 +412,22 @@ public static class CustomSnow
 
         var fov = MathF.PI * 0.5f;
         var cameraSize = Main.ScreenSize.ToVector2();
-        var cameraPosition = new Vector3(Main.screenPosition + cameraSize * 0.5f, 0f);
-        var zoom = Matrix.CreateScale(Main.GameViewMatrix.Zoom.X, Main.GameViewMatrix.Zoom.Y, 1f);
+        var center = ChunkedWorldRenderer.ViewCenter;
+        var cameraPosition = new Vector3(center, 0f);
+        var renderZoom = ChunkedWorldRenderer.CurrentChunk?.Zoom ?? Main.GameViewMatrix.RenderZoom;
+        var zoom = Matrix.CreateScale(renderZoom.X, renderZoom.Y, 1f);
         var view = Matrix.CreateLookAt(cameraPosition - Vector3.UnitZ, cameraPosition, -Vector3.UnitY) * zoom;
         var aspectRatio = Graphics.Device.Viewport.AspectRatio;
         var projection = Matrix.CreatePerspectiveFieldOfView(fov, aspectRatio, 0.1f, 5000f);
+        // Camera snapshots can extend past the screen; crop the projection
+        // after perspective is accounted for.
+        if (ChunkedWorldRenderer.CurrentCapture is not null)
+        {
+            var offset = (center - Main.Camera.Center) / cameraSize;
+            {
+                projection *= Matrix.CreateTranslation(offset.X * 2f, -offset.Y * 2f, 0f);
+            }
+        }
         ActiveViewProjection = view * projection;
 
         var shader = Assets.Weather.Snow.SnowflakeShader.CreateAutoloadPass();
@@ -439,11 +491,20 @@ public static class CustomSnow
         };
         shader.Parameters.reflectivityInterpolant = skyOpacity * 0.74f;
         shader.Parameters.renderOnlyForeground = foreground;
-        shader.Parameters.zoom = Main.GameViewMatrix.Zoom;
+        shader.Parameters.lightMapTransform = foreground && ChunkedWorldRenderer.CurrentCapture is null && chunkedForeground
+            ? LightingEngine.GetScaledTileSpaceTransform()
+            : LightingEngine.GetTileSpaceTransform();
         shader.Apply();
 
-        var viewportArea = Graphics.Device.Viewport.Bounds;
-        Main.spriteBatch.Draw(Data.Instance.SnowflakeTarget.Target, viewportArea, Color.White);
+        var snow = Data.Instance.SnowflakeTarget.Target;
+        if (ChunkedWorldRenderer.IsChunkedGameplay && ChunkedWorldRenderer.CurrentChunk is { } chunk)
+        {
+            Main.spriteBatch.Draw(snow, -chunk.Offset.ToVector2(), null, Color.White, 0f, Vector2.Zero, Vector2.One / chunk.Zoom, SpriteEffects.None, 0f);
+        }
+        else
+        {
+            Main.spriteBatch.Draw(snow, Graphics.Device.Viewport.Bounds, Color.White);
+        }
 
         Main.spriteBatch.End();
     }
@@ -456,20 +517,22 @@ public static class CustomSnow
             return;
         }
 
-        PrepareBuffers();
-        PrepareTargets();
+        if (!ChunkedWorldRenderer.IsChunkedGameplay || ChunkedWorldRenderer.CurrentChunk is { Index: 0 })
+        {
+            PrepareBuffers();
+            PrepareTargets();
+        }
+
+        if (ChunkedWorldRenderer.CurrentCapture is null)
+        {
+            foregroundReady = true;
+            chunkedForeground = ChunkedWorldRenderer.IsChunkedGameplay;
+        }
+
         {
             using var _ = Main.spriteBatch.Scope();
             Render(false);
         }
         orig(self);
-    }
-
-    private static void RenderForeground(GameTime _)
-    {
-        if (Main.gamePaused || Main.mapFullscreen)
-            return;
-
-        Render(true);
     }
 }

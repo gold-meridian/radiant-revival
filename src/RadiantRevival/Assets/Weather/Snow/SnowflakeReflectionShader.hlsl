@@ -9,7 +9,7 @@ sampler2D positionTexture : register(s5);
 
 bool renderOnlyForeground;
 float reflectivityInterpolant;
-float2 zoom;
+float4 lightMapTransform;
 
 float4 CalculateScreenSpaceReflections(float2 start, float3 stepDirection)
 {
@@ -30,7 +30,7 @@ float4 CalculateScreenSpaceReflections(float2 start, float3 stepDirection)
     return result;
 }
 
-float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) : COLOR0
+float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0, float2 screenPosition : SV_POSITION) : COLOR0
 {
     float4 baseColor = tex2D(snowTexture, uv);
     baseColor *= length(baseColor.rgb) >= 0.001;
@@ -54,7 +54,8 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     // are left alone.    
     float z = tex2D(positionTexture, uv).z;
     float lightIntensity = smoothstep(1000, 540, z) * smoothstep(100, 200, z);
-    float3 light = lerp(1, tex2D(lightMapTexture, (uv - 0.5) / zoom + 0.5).rgb, lightIntensity);
+    float2 lightUv = screenPosition * lightMapTransform.xy + lightMapTransform.zw;
+    float3 light = lerp(1, tex2D(lightMapTexture, lightUv).rgb, lightIntensity);
     
     bool inForeground = z <= 650;
     bool correctGround = inForeground == renderOnlyForeground;
