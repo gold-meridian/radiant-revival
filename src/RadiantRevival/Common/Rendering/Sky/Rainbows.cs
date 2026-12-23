@@ -1,5 +1,4 @@
 ﻿using Microsoft.Xna.Framework;
-using RadiantRevival.Core;
 using System;
 using Terraria;
 using Terraria.GameContent;
@@ -77,6 +76,7 @@ public static class Rainbows
 
         var rainIsEnding = dRainIntensity < 0f;
         var rainbowShouldAppear = rainIsEnding || (RainbowExistenceTimer >= 1 && RainbowExistenceTimer <= RainbowExistenceDuration);
+
         if (rainbowShouldAppear)
         {
             RainbowExistenceTimer++;
@@ -135,8 +135,6 @@ public static class Rainbows
         shader.Parameters.zoom = Vector2.One;
         shader.Parameters.screenPosition = Main.screenPosition;
         shader.Parameters.screenSize = Main.ScreenSize.ToVector2();
-        shader.Parameters.fieldSqrtDepth = DensityFieldSystem.SqrtDepth;
-        shader.Parameters.fieldTargetSize2D = DensityFieldSystem.BaselineTargetSize.ToVector2();
         shader.Parameters.sunPosition = new Vector3(AtmosphereCloudRenderingSystem.CelestialBodyPosition + Main.screenPosition, 1000f);
         shader.Apply();
 

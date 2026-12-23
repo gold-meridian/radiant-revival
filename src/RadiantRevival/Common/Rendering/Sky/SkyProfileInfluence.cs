@@ -30,8 +30,7 @@ public sealed record SkyProfileInfluence
     /// </summary>
     /// <remarks>
     ///     Temperature values are expected to be in
-    ///     Fahrenheit. Refer to <see cref="DensityFieldSystem.StandardSurfaceTemperature"/>
-    ///     for a sane baseline.
+    ///     Fahrenheit.
     /// </remarks>
     public float? OverridingSurfaceTemperature
     {

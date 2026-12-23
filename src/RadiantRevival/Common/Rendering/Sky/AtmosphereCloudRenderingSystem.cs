@@ -1,6 +1,7 @@
 ﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using MonoMod.Cil;
+using RadiantRevival.Common.Rendering.Sky;
 using RadiantRevival.Core;
 using System;
 using System.Reflection;
@@ -161,7 +162,7 @@ public static class AtmosphereCloudRenderingSystem
     /// <summary>
     ///     The size of the cloud box in the sky.
     /// </summary>
-    public static Vector3 CloudSize => new(6300f, 1700f, 850f);
+    public static Vector3 CloudSize => new(4200f, 800f, 850f);
 
     [OnLoad]
     private static void Load()
@@ -236,7 +237,7 @@ public static class AtmosphereCloudRenderingSystem
 
     private static SkyProfile InitializeDefaultProfile()
     {
-        var snowBiome = new SkyProfileInfluence(p => Math.Clamp(Main.SceneMetrics.EvilTileCount / (float)SceneMetrics.CorruptionTileMax, 0f, 1f))
+        var snowBiome = new SkyProfileInfluence(p => Math.Clamp(Main.SceneMetrics.SnowTileCount / (float)SceneMetrics.SnowTileMax, 0f, 1f))
         {
             AtmosphereTintColor = Vector3.One,
             RainbowTintColor = Color.White,
@@ -457,16 +458,16 @@ public static class AtmosphereCloudRenderingSystem
         if (DensityFieldSystem.ShouldBeDisabled)
             return;
 
-        if (DensityFieldSystem.DensityField is null)
+        if (DensityFieldSystem.DensityVelocityField is null)
             return;
 
         var skyline = Main.maxTilesY * 16f * 0.133f;
         var viewportSize = Graphics.Device.Viewport.Bounds.Size();
-        var cloudDrawPosition = viewportSize * new Vector2(0.5f, 0.22f);
-        cloudDrawPosition.Y += (skyline - ScreenPosition.Y) * 0.12f;
+        var cloudDrawPosition = viewportSize * new Vector2(0.5f, 0.284f);
+        cloudDrawPosition.Y += (skyline - ScreenPosition.Y) * 0.08f;
 
         Main.spriteBatch.End(out var ss);
-        Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullNone, null, Matrix.identity);
+        Main.spriteBatch.Begin(SpriteSortMode.Immediate, BlendState.AlphaBlend, SamplerState.AnisotropicClamp, DepthStencilState.None, RasterizerState.CullNone, null, Matrix.identity);
 
         var tint = Vector3.One;
         tint += profile.LowSunColorExaggerationFunction(LowSun);
@@ -494,27 +495,22 @@ public static class AtmosphereCloudRenderingSystem
         var rainInfluence = Vector3.Lerp(Vector3.One, profile.CloudRainColorTint, RainInterpolant);
         tint *= rainInfluence;
 
-        var skyColor = ColorBeforeAtmoDarkening;
-        var skyColorHsl = Main.rgbToHsl(skyColor);
-        skyColorHsl.Y *= profile.CloudSaturationFactor;
-        skyColor = Main.hslToRgb(skyColorHsl);
-
         var sunMoonWorldPosition = CelestialBodyPosition + ScreenPosition;
 
-        var shader = Assets.Sky.RealisticCloudShader.CreateAutoloadPass();
-        shader.Parameters.densityPosterizationLevel = 15.4f;
-        shader.Parameters.pixelationLevel = 3f;
+        var shader = Assets.Sky.CloudRendering.RealisticCloudShader.CreateAutoloadPass();
+        shader.Parameters.densityPosterizationLevel = 400f;
+        shader.Parameters.pixelationLevel = 2f;
         shader.Parameters.horizontalScroll = ScreenPosition.X / 30900f;
         shader.Parameters.screenPosition = ScreenPosition;
         shader.Parameters.screenSize = viewportSize;
         shader.Parameters.cloudSize = CloudSize;
-        shader.Parameters.sunlightFactor = skyColor.ToVector3() * new Vector3(0.91f, 1f, 1f) * tint;
-        shader.Parameters.sunPosition = new Vector3(sunMoonWorldPosition, 8500f);
+        shader.Parameters.sunlightFactor = tint;
+        shader.Parameters.sunPosition = new Vector3(sunMoonWorldPosition, 13500f);
         shader.Parameters.scatterCoefficients = CalculateRayleighScatterCoefficients(new Vector3(400f, 400f, 400f) * 1e-9f, 1.00037f) * scatterBias;
         shader.Parameters.extinctionCoefficients = new Vector3(1f, 1f, 1f) * MathF.Cbrt(scatterBias) * 0.0021f;
         shader.Parameters.phaseAnisotropy = 0.81f;
-        shader.Parameters.fieldSqrtDepth = DensityFieldSystem.SqrtDepth;
-        shader.Parameters.fieldTargetSize2D = DensityFieldSystem.BaselineTargetSize.ToVector2();
+        shader.Parameters.globalAtlasGridSize = DensityFieldSystem.GridSize;
+        shader.Parameters.volumeSize = DensityFieldSystem.TargetVolumeSize;
         shader.Parameters.noiseTexture = new HlslSampler2D
         {
             Texture = Assets.Noise.CloudyNoise.Asset.Value,
@@ -522,9 +518,14 @@ public static class AtmosphereCloudRenderingSystem
         };
         shader.Apply();
 
-        var field = DensityFieldSystem.DensityField.Target;
+        var field = DensityFieldSystem.DensityVelocityField.Target;
         var scale = new Vector2(CloudSize.X, CloudSize.Y) / field.Size();
-        Main.spriteBatch.Draw(field, cloudDrawPosition, null, Color.White, 0f, field.Size() * 0.5f, scale, 0, 0f);
+
+        var color = ColorBeforeAtmoDarkening;
+        color.R = (byte)(color.R * 0.8f);
+        color.G = (byte)(color.G * 0.9f);
+
+        Main.spriteBatch.Draw(field, cloudDrawPosition, null, color, 0f, field.Size() * 0.5f, scale, 0, 0f);
 
         Main.spriteBatch.Restart(ss);
     }
@@ -556,12 +557,6 @@ public static class AtmosphereCloudRenderingSystem
         var gamePaused = Main.gamePaused && !Main.gameMenu;
         if (gamePaused)
             return;
-
-        if (!DensityFieldSystem.ShouldBeDisabled)
-        {
-            for (var i = 0; i < Main.maxClouds; i++)
-                Main.cloud[i].active = false;
-        }
 
         var trueBodyPosition = Main.LastCelestialBodyPosition * FixedScreenSize;
         if (CelestialBodyPosition == Vector2.Zero || Main.dayTime)

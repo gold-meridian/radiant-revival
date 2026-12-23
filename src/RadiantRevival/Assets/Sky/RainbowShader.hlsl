@@ -1,9 +1,5 @@
 ﻿#include "../common.h"
 
-sampler2D densityFieldTarget : register(s0);
-
-float fieldSqrtDepth;
-float2 fieldTargetSize2D;
 float2 zoom;
 float2 screenPosition;
 float2 screenSize;
