@@ -10,6 +10,18 @@ partial class LightingEngine
 {
     private sealed class LightingEngineAdvanced(VanillaEngine engine) : IAdvancedLightingEngine
     {
+        private sealed class OverrideScope(VanillaEngine engine) : IDisposable
+        {
+            private readonly LightMap map = engine._activeLightMap;
+            private readonly Rectangle area = engine._activeProcessedArea;
+
+            public void Dispose()
+            {
+                engine._activeLightMap = map;
+                engine._activeProcessedArea = area;
+            }
+        }
+
         public bool UsesUnscaledView => false;
 
         public LightingEngineExport GetExport()
@@ -19,15 +31,13 @@ partial class LightingEngine
 
         public IDisposable OverrideLightMap(LightMap lightMap)
         {
-            var activeLightMap = engine._activeLightMap;
+            var scope = new OverrideScope(engine);
             {
                 engine._activeLightMap = lightMap;
+                engine._activeProcessedArea.Width = int.Min(engine._activeProcessedArea.Width, lightMap.Width);
+                engine._activeProcessedArea.Height = int.Min(engine._activeProcessedArea.Height, lightMap.Height);
             }
-
-            return DisposableBuilder
-                  .Create()
-                  .AddAction(() => engine._activeLightMap = activeLightMap)
-                  .Build();
+            return scope;
         }
 
         public IDisposable OverrideLightMapFullbright()

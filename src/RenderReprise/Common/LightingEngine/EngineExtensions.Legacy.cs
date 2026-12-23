@@ -13,74 +13,100 @@ partial class LightingEngine
     [ExtensionDataFor<LegacyLighting>]
     internal sealed class LegacyLightingData
     {
-        public required LightMap ExposedLightMap { get; set; }
+        public LightMap ExposedLightMap { get; } = new();
     }
 
-    private sealed class LegacyLightingAdvanced(LegacyLighting engine) : IAdvancedLightingEngine
+    private sealed class LegacyLightingAdvanced(LegacyLighting engine) : IAdvancedLightingEngine, ILightingEngine
     {
+        private sealed class OverrideScope(LegacyLightingAdvanced owner, LightingEngineExport? previous) : IDisposable
+        {
+            public void Dispose()
+            {
+                owner.RestoreOverride(previous);
+            }
+        }
+
+        private LightingEngineExport? activeOverride;
+        private LightingEngineExport? fullbright;
+
+        private Rectangle Area => new(
+            engine._expandedRectLeft,
+            engine._expandedRectTop,
+            engine._expandedRectRight - engine._expandedRectLeft,
+            engine._expandedRectBottom - engine._expandedRectTop
+        );
+
         public LightingEngineExport GetExport()
         {
-            if (engine.Data is not { } data)
+            if (activeOverride is not null)
             {
-                return empty_export;
+                return activeOverride;
             }
 
-            return new LightingEngineExport(
-                data.ExposedLightMap,
-                new Rectangle(
-                    engine._expandedRectLeft,
-                    engine._expandedRectTop,
-                    engine._expandedRectRight - engine._expandedRectLeft,
-                    engine._expandedRectBottom - engine._expandedRectTop
-                )
-            );
+            return engine.Data is { } data ? new LightingEngineExport(data.ExposedLightMap, Area) : empty_export;
         }
 
         public IDisposable OverrideLightMap(LightMap lightMap)
         {
-            if (engine.Data is not { } data)
-            {
-                engine.Data = data = new LegacyLightingData { ExposedLightMap = new LightMap() };
-                data.ExposedLightMap.SetSize(engine._lightMap.Width, engine._lightMap.Height);
-            }
-
-            var oldMap = data.ExposedLightMap;
-            data.ExposedLightMap = lightMap;
-
-            // TODO: Support overriding underlying buffer (see
-            //       OverrideMapFullbright).
-
-            return DisposableBuilder
-                  .Create()
-                  .AddAction(() => data.ExposedLightMap = oldMap)
-                  .Build();
+            return OverrideLightMap(new LightingEngineExport(lightMap, Area));
         }
 
         public IDisposable OverrideLightMapFullbright()
         {
-            if (engine.Data is not { } data)
+            var area = Area;
+            if (fullbright is null || fullbright.Area != area)
             {
-                engine.Data = data = new LegacyLightingData { ExposedLightMap = new LightMap() };
-                data.ExposedLightMap.SetSize(engine._lightMap.Width, engine._lightMap.Height);
+                fullbright = new LightingEngineExport(FullbrightLightMap.GetLightMap(area.Width, area.Height), area);
             }
 
-            var fbMap = FullbrightLightMap.GetLightMap(data.ExposedLightMap.Width, data.ExposedLightMap.Height);
-            var oldMap = data.ExposedLightMap;
-            data.ExposedLightMap = fbMap;
+            return OverrideLightMap(fullbright);
+        }
 
-            var oldStates = engine._states;
-            engine._states = FullbrightLightMap.GetLegacyStates(oldStates);
+        private IDisposable OverrideLightMap(LightingEngineExport map)
+        {
+            var scope = new OverrideScope(this, activeOverride);
+            {
+                activeOverride = map;
+                if (ReferenceEquals(Lighting._activeEngine, engine))
+                {
+                    Lighting._activeEngine = this;
+                }
+            }
+            return scope;
+        }
 
-            return DisposableBuilder
-                  .Create()
-                  .AddAction(
-                       () =>
-                       {
-                           data.ExposedLightMap = oldMap;
-                           engine._states = oldStates;
-                       }
-                   )
-                  .Build();
+        private void RestoreOverride(LightingEngineExport? previous)
+        {
+            activeOverride = previous;
+            if (previous is null && ReferenceEquals(Lighting._activeEngine, this))
+            {
+                Lighting._activeEngine = engine;
+            }
+        }
+
+        Vector3 ILightingEngine.GetColor(int x, int y)
+        {
+            return activeOverride?.GetColor(x, y) ?? engine.GetColor(x, y);
+        }
+
+        void ILightingEngine.AddLight(int x, int y, Vector3 color)
+        {
+            engine.AddLight(x, y, color);
+        }
+
+        void ILightingEngine.ProcessArea(Rectangle area)
+        {
+            engine.ProcessArea(area);
+        }
+
+        void ILightingEngine.Rebuild()
+        {
+            engine.Rebuild();
+        }
+
+        void ILightingEngine.Clear()
+        {
+            engine.Clear();
         }
 
         public void PrepareLighting(Rectangle area, bool isCapture)
@@ -121,8 +147,8 @@ partial class LightingEngine
         {
             orig(self);
 
-            var data = self.Data ??= new LegacyLightingData { ExposedLightMap = new LightMap() };
-            
+            var data = self.Data ??= new LegacyLightingData();
+
             // Use _states array instead of _lightMap since Rebuild can shrink
             // the latter while it always retains the former.
             data.ExposedLightMap.SetSize(self._states.Length, self._states[0].Length);
@@ -134,8 +160,8 @@ partial class LightingEngine
 
             if (self.Data is not { } data)
             {
-                self.Data = data = new LegacyLightingData { ExposedLightMap = new LightMap() };
-                
+                self.Data = data = new LegacyLightingData();
+
                 // Use _states array instead of _lightMap since Rebuild can shrink
                 // the latter while it always retains the former.
                 data.ExposedLightMap.SetSize(self._states.Length, self._states[0].Length);

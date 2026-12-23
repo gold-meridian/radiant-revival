@@ -15,7 +15,9 @@ namespace RenderReprise.Common;
 /// </summary>
 public sealed class LightingEngineExport(LightMap? workingMap, Rectangle area)
 {
-    public Rectangle Area => area;
+    public Rectangle Area { get; } = workingMap is null
+        ? Rectangle.Empty
+        : new Rectangle(area.X, area.Y, int.Min(area.Width, workingMap.Width), int.Min(area.Height, workingMap.Height));
 
     // The map will never be directly accessed in safe APIs if the area is zero,
     // since a point will never fall within in.  Unsafe APIs have to deal with
