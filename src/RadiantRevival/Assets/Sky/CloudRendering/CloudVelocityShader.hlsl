@@ -19,14 +19,6 @@ float4 velocityFlowData;
 float4 velocitySpeedDataA;
 float4 velocitySpeedDataB;
 
-float CalculateCondensationPotential(float humidity, float temperature, float condensationCoefficient)
-{
-    // Determine how much the clouds should condensate
-    // based on proximity from a saturation humidity value.
-    float saturationHumidity = exp(-condensationCoefficient * temperature);
-    return pow(saturate(humidity - saturationHumidity), 1.5);
-}
-
 float3 CalculateCurlNoiseInfluence(float3 p, float3 h, float density, float3 densityGradient)
 {
     float3 noisePosition = (p + float3(velocityFlowData.yzw) * time) * velocityFlowData.x * float3(2, 1, 1) * 0.3;
@@ -59,7 +51,7 @@ float3 CalculateCurlNoiseInfluence(float3 p, float3 h, float density, float3 den
     // to the density potential, and then do the same
     // for the density gradient.
     // The innate influences of such are tunable by
-    // the influence interpolant inform.
+    // the influence interpolant.
     float rollInterpolant = 1 - turbulentRollNoiseInfluenceInterpolant;
     float3 noisePart = noiseGradient * (turbulentRollNoiseInfluenceInterpolant + rollInterpolant * densityPotential);
     float3 rollPart = densityGradient * rollInterpolant * densityPotentialDerivative * noiseCenter;
@@ -71,7 +63,7 @@ float3 CalculateCurlNoiseInfluence(float3 p, float3 h, float density, float3 den
     float3 rotationAxis = normalize(float3(cos(axisAngle), 0, sin(axisAngle)));
     
     // Combine the original calculations via cross
-    // product in relation to the axis angle to add
+    // product in relation to the axis to add
     // some SPIN!!
     return cross(noisePart + rollPart, rotationAxis);
 }
@@ -110,7 +102,8 @@ float4 PixelShaderFunction(float4 sampleColor : COLOR0, float2 uv : TEXCOORD0) :
     // Also adhere to the condensation potential to try
     // and incentivize the creation of larger-scale
     // cumulonimbus clouds as needed.
-    float condensationPotential = CalculateCondensationPotential(humidity, temperature, condensationCoefficient);
+    float saturationHumidity = exp(-condensationCoefficient * temperature);
+    float condensationPotential = pow(saturate(humidity - saturationHumidity), 1.5);
     velocity.y += condensationPotential * condensationSpeed;
     
     // Avoid settling too low to the horizon.
