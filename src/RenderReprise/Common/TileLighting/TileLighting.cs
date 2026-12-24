@@ -21,6 +21,8 @@ public static partial class TileLighting
 
     private static TileLayerCapture? activeCapture;
 
+    public static bool IsCapturing => activeCapture is { IsWritingMaterialCodes: false } && Main.tileBatch._layeredSortingEnabled;
+
     [OnLoad]
     private static void ApplyHooks()
     {

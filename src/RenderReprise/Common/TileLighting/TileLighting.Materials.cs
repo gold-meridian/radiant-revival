@@ -23,6 +23,7 @@ partial class TileLighting
 
         public bool IsWritingMaterialCodes;
         public TileDrawInfo? RelightableTile;
+        public Color UnlitTileTint;
         public float[] MaterialCodesBySprite = [];
 
         public void Begin(WorldSceneLayerTarget layer, bool solid)
@@ -38,7 +39,7 @@ partial class TileLighting
             Layer = null!;
         }
 
-        public void MarkQueuedSpriteForRelighting(TileDrawInfo drawInfo, bool usesSliceLighting)
+        public void SetLastSpriteMaterial(float materialCode, TileDrawInfo? drawInfo = null, bool usesSliceLighting = false)
         {
             var tileBatch = Main.tileBatch;
             if (!tileBatch._layeredSortingEnabled || tileBatch._batchCount == 0)
@@ -49,9 +50,11 @@ partial class TileLighting
             ref var batchLayer = ref tileBatch._batches[tileBatch._currentBatchIndex];
 
             var spriteIndex = batchLayer.NextSprite - 1;
-            if (RelightableTile != drawInfo
-             || tileBatch._passTextures[batchLayer.Texture] != drawInfo.drawTexture
-             || !usesSliceLighting && tileBatch._spriteDataQueue[spriteIndex].Colors.TopLeftColor != drawInfo.finalColor)
+            if (drawInfo is not null
+             && (RelightableTile != drawInfo
+              || tileBatch._passTextures[batchLayer.Texture] != drawInfo.drawTexture
+              || !usesSliceLighting
+              && tileBatch._spriteDataQueue[spriteIndex].Colors.TopLeftColor != drawInfo.finalColor))
             {
                 return;
             }
@@ -61,8 +64,18 @@ partial class TileLighting
                 Array.Resize(ref MaterialCodesBySprite, tileBatch._spriteDataQueue.Length);
             }
 
-            MaterialCodesBySprite[spriteIndex] = 1;
+            MaterialCodesBySprite[spriteIndex] = materialCode;
         }
+    }
+
+    public static void MarkAlbedo(Color tint)
+    {
+        activeCapture?.SetLastSpriteMaterial(EncodeAlbedoTint(tint));
+    }
+
+    private static float EncodeAlbedoTint(Color tint)
+    {
+        return (tint.PackedValue & 0xFFFFFF) + 1;
     }
 
     [OnLoad]
@@ -119,10 +132,20 @@ partial class TileLighting
                 return;
             }
 
-            if (drawInfo.colorTint == Color.White && drawInfo.finalColor == originalTileLight)
+            if (drawInfo.finalColor == originalTileLight)
             {
-                layerCapture.RelightableTile = drawInfo;
+                layerCapture.UnlitTileTint = Color.White;
             }
+            else if (drawInfo.finalColor == originalTileLight.MultiplyRGB(drawInfo.colorTint))
+            {
+                layerCapture.UnlitTileTint = drawInfo.colorTint;
+            }
+            else
+            {
+                return;
+            }
+
+            layerCapture.RelightableTile = drawInfo;
         }
     }
 
@@ -149,7 +172,15 @@ partial class TileLighting
 
         static void MarkLastTileDraw(TileDrawInfo drawInfo, bool usesSliceLighting)
         {
-            activeCapture?.MarkQueuedSpriteForRelighting(drawInfo, usesSliceLighting);
+            if (activeCapture is not { } layerCapture)
+            {
+                return;
+            }
+
+            var unlitTint = usesSliceLighting ? drawInfo.colorTint : layerCapture.UnlitTileTint;
+            {
+                layerCapture.SetLastSpriteMaterial(EncodeAlbedoTint(unlitTint), drawInfo, usesSliceLighting);
+            }
         }
     }
 
