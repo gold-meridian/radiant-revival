@@ -7,6 +7,7 @@ using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using Terraria;
 using Terraria.DataStructures;
+using Terraria.GameContent;
 using Terraria.GameContent.Drawing;
 using Terraria.Graphics;
 using Terraria.ModLoader;
@@ -73,6 +74,11 @@ partial class TileLighting
         activeCapture?.SetLastSpriteMaterial(EncodeAlbedoTint(tint));
     }
 
+    public static void MarkEmission()
+    {
+        activeCapture?.SetLastSpriteMaterial(-1f);
+    }
+
     private static float EncodeAlbedoTint(Color tint)
     {
         return (tint.PackedValue & 0xFFFFFF) + 1;
@@ -81,7 +87,8 @@ partial class TileLighting
     [OnLoad]
     private static void ApplyMaterialHooks()
     {
-        IL_TileDrawing.DrawSingleTile += DrawSingleTile_IdentifyRelightableTile;
+        IL_TileDrawing.DrawSingleTile += DrawSingleTile_IdentifyMaterials;
+        IL_TileDrawing.DrawSingleTile_Flames += DrawSingleTile_Flames_MarkEmission;
 
         IL_TileDrawing.DrawBasicTile += MarkRelightableTileDraws;
         IL_TileDrawing.DrawSingleTile_SlicedBlock += MarkRelightableTileDraws;
@@ -92,7 +99,7 @@ partial class TileLighting
         );
     }
 
-    private static void DrawSingleTile_IdentifyRelightableTile(ILContext il)
+    private static void DrawSingleTile_IdentifyMaterials(ILContext il)
     {
         var c = new ILCursor(il);
 
@@ -115,6 +122,14 @@ partial class TileLighting
         c.EmitLdloc((int)drawInfoLocal);
         c.EmitLdloc(originalTileLight);
         c.EmitStaticDelegateUnsafe(IdentifyRelightableTile);
+
+        c.GotoNext(x => x.MatchLdsfld<Main>(nameof(Main.tileGlowMask)));
+        while (c.TryGotoNext(MoveType.After, x => x.MatchCallOrCallvirt<TileBatch>(nameof(TileBatch.Draw))))
+        {
+            c.EmitLdloc((int)drawInfoLocal);
+            c.EmitStaticDelegateUnsafe(MarkGlowMask);
+        }
+
         return;
 
         static void IdentifyRelightableTile(TileDrawInfo drawInfo, Color originalTileLight)
@@ -146,6 +161,31 @@ partial class TileLighting
             }
 
             layerCapture.RelightableTile = drawInfo;
+        }
+
+        static void MarkGlowMask(TileDrawInfo drawInfo)
+        {
+            var tileBatch = Main.tileBatch;
+            if (!IsCapturing || tileBatch._batchCount == 0)
+            {
+                return;
+            }
+
+            var texture = tileBatch._passTextures[tileBatch._batches[tileBatch._currentBatchIndex].Texture];
+            var glowmask = Main.tileGlowMask[drawInfo.tileCache.TileType];
+            if (texture == drawInfo.glowTexture || (uint)glowmask < TextureAssets.GlowMask.Length && texture == TextureAssets.GlowMask[glowmask].Value)
+            {
+                MarkEmission();
+            }
+        }
+    }
+
+    private static void DrawSingleTile_Flames_MarkEmission(ILContext il)
+    {
+        var c = new ILCursor(il);
+        while (c.TryGotoNext(MoveType.After, x => x.MatchCallOrCallvirt<TileBatch>(nameof(TileBatch.Draw))))
+        {
+            c.EmitStaticDelegateUnsafe(MarkEmission);
         }
     }
 

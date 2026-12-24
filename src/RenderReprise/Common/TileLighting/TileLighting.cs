@@ -10,7 +10,8 @@ public readonly record struct TileLightingScene(
     bool Solid,
     Texture2D Original,
     Texture2D Albedo,
-    Texture2D Independent
+    Texture2D Independent,
+    Texture2D Emission
 );
 
 public static partial class TileLighting

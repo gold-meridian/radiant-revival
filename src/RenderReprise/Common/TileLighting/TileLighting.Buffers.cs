@@ -51,7 +51,7 @@ partial class TileLighting
         public required WrapperShaderData<Assets.TileMaterials.Parameters> TileMaterials { get; init; }
 
         private readonly TileLayerCapture capture = new();
-        private readonly RenderTargetBinding[] materialTargets = new RenderTargetBinding[3];
+        private readonly RenderTargetBinding[] materialTargets = new RenderTargetBinding[4];
         private SpriteBatch? spriteBatch;
 
         public static Buffers LoadData(Mod mod)
@@ -100,7 +100,8 @@ partial class TileLighting
                 layerCapture.Solid,
                 Original: GetMaterialTarget(0),
                 Albedo: GetMaterialTarget(1),
-                Independent: GetMaterialTarget(2)
+                Independent: GetMaterialTarget(2),
+                Emission: GetMaterialTarget(3)
             );
 
             // TODO: Mods may have already drawn stuff into the target so

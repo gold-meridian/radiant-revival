@@ -9,6 +9,7 @@ struct VertexShaderOutput
     float4 color : COLOR0;
     float2 uv : TEXCOORD0;
     float4 albedoTint : TEXCOORD1;
+    float emissionMask : TEXCOORD2;
 };
 
 struct PixelShaderOutput
@@ -16,6 +17,7 @@ struct PixelShaderOutput
     float4 original : COLOR0;
     float4 albedo : COLOR1;
     float4 independent : COLOR2;
+    float4 emission : COLOR3;
 };
 
 // TODO: If we ever switch to fnx, upgrade the shader model and get rid of this
@@ -71,12 +73,13 @@ VertexShaderOutput VertexShaderFunction(float3 position : POSITION, float4 color
         float3 tintBytes = float3(packedTint - greenAndBlue * 256, greenAndBlue - blue * 256, blue);
         {
             o.albedoTint = float4(tintBytes / 255, position.z > 0);
+            o.emissionMask = position.z < 0;
         }
     }
     return o;
 }
 
-PixelShaderOutput PixelShaderFunction(float4 color : COLOR0, float2 uv : TEXCOORD0, float4 albedoTint : TEXCOORD1)
+PixelShaderOutput PixelShaderFunction(float4 color : COLOR0, float2 uv : TEXCOORD0, float4 albedoTint : TEXCOORD1, float emissionMask : TEXCOORD2)
 {
     float4 texel = tex2D(Image, uv);
 
@@ -85,6 +88,7 @@ PixelShaderOutput PixelShaderFunction(float4 color : COLOR0, float2 uv : TEXCOOR
         o.original = texel * color;
         o.albedo = float4(texel.rgb * albedoTint.rgb * albedoTint.a, o.original.a);
         o.independent = float4(o.original.rgb * (1 - albedoTint.a), o.original.a);
+        o.emission = float4(o.original.rgb * emissionMask, o.original.a);
     }
     return o;
 }
