@@ -59,6 +59,8 @@ partial class TileLighting
             taggedRangeEnd = 0;
         }
 
+        // TODO: This obviously works with the very final bit of data but is it
+        //       even worthwhile?
         public bool CanFlushWithLayer(SpriteBatch spriteBatch)
         {
             if (taggedRangeEnd == 0 || spriteBatch.numSprites == 0 || !CanCapture(spriteBatch))
@@ -66,18 +68,24 @@ partial class TileLighting
                 return false;
             }
 
-            // A mod can end/restart the batch. Leave any replacement sprites
-            // alone. With deferred ordering and depth disabled, Z only clips.
+            // Mods can end/restart the batch, so we need to be aware of whether
+            // the final data in the SpriteBatch is compatible with what we want
+            // to render.
             for (var i = 0; i < spriteBatch.numSprites; i++)
             {
                 ref var sprite = ref spriteBatch.vertexInfo[i];
-                if (sprite.Position0.Z is < 0 or > 1)
+
+                // Ensure Z is within the range we support for default behavior,
+                // which is also what it should fall in when Z is used in a
+                // SpriteBatch with deferred ordering and depth disabled.
+                if (sprite.Position0.Z is < 0f or > 1f)
                 {
                     return false;
                 }
 
-                if (i < taggedRangeEnd && materialsBySprite[i] is { MaterialCode: not 0 } material
-                                       && (material.Texture != spriteBatch.textureInfo[i] || material.Position != sprite.Position0 || material.Color != sprite.Color0))
+                if (i < taggedRangeEnd
+                 && materialsBySprite[i] is { MaterialCode: not 0f } material
+                 && (material.Texture != spriteBatch.textureInfo[i] || material.Position != sprite.Position0 || material.Color != sprite.Color0))
                 {
                     return false;
                 }
