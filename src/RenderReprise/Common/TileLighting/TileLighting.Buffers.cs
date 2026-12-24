@@ -82,7 +82,7 @@ partial class TileLighting
             capture.End();
         }
 
-        public void RenderTileLayer(TileLayerCapture layerCapture, On_TileDrawingBase.orig_RestartLayeredBatch restartLayeredBatch, TileDrawingBase tileDrawing)
+        public void RenderTileLayer(TileLayerCapture layerCapture, On_TileDrawingBase.orig_RestartLayeredBatch restartLayeredBatch, TileDrawingBase tileDrawing, bool includeDeferredSprites)
         {
             var device = Graphics.Device;
             var layerTarget = (RenderTarget2D)layerCapture.Layer.Texture;
@@ -127,6 +127,11 @@ partial class TileLighting
                 {
                     layerCapture.IsWritingMaterialCodes = true;
                     restartLayeredBatch(tileDrawing);
+
+                    if (includeDeferredSprites)
+                    {
+                        layerCapture.DeferredSprites.FlushWithTileLayer(Main.spriteBatch, TileMaterials.Shader);
+                    }
                 }
             }
             finally

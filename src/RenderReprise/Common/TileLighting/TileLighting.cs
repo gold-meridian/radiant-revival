@@ -70,8 +70,7 @@ public static partial class TileLighting
     // TODO: Can be inlined!
     private static void RestartLayeredBatch_RenderTileLayer(On_TileDrawingBase.orig_RestartLayeredBatch orig, TileDrawingBase self)
     {
-        if (activeCapture is not { } capture || self != Main.instance.TilesRenderer || !IsTargetBound(capture.Layer)
-         || !Main.tileBatch._layeredSortingEnabled || Main.tileBatch._queuedSpriteCount == 0)
+        if (activeCapture is not { } capture || self != Main.instance.TilesRenderer || !IsTargetBound(capture.Layer) || !Main.tileBatch._layeredSortingEnabled)
         {
             orig(self);
             return;
@@ -79,7 +78,17 @@ public static partial class TileLighting
 
         try
         {
-            Buffers.Instance.RenderTileLayer(capture, orig, self);
+            var includeDeferredSprites =
+                (capture.Solid || Main.instance.TilesRenderer._specialTilesCount == 0)
+             && capture.DeferredSprites.CanFlushWithTileLayer(Main.spriteBatch);
+
+            if (Main.tileBatch._queuedSpriteCount == 0 && !includeDeferredSprites)
+            {
+                orig(self);
+                return;
+            }
+
+            Buffers.Instance.RenderTileLayer(capture, orig, self, includeDeferredSprites);
         }
         finally
         {

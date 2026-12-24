@@ -25,6 +25,7 @@ partial class TileLighting
         public bool IsWritingMaterialCodes;
         public TileDrawInfo? RelightableTile;
         public Color UnlitTileTint;
+        public readonly DeferredTileSprites DeferredSprites = new();
         public float[] MaterialCodesBySprite = [];
 
         public void Begin(WorldSceneLayerTarget layer, bool solid)
@@ -36,6 +37,7 @@ partial class TileLighting
 
         public void End()
         {
+            DeferredSprites.Clear();
             RelightableTile = null;
             Layer = null!;
         }
