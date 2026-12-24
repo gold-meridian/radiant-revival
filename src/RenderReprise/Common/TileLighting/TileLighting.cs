@@ -1,4 +1,5 @@
-﻿using Microsoft.Xna.Framework.Graphics;
+﻿using System;
+using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.GameContent.Drawing;
 using Terraria.Graphics;
@@ -12,13 +13,43 @@ public readonly record struct TileLightingScene(
     Texture2D Albedo,
     Texture2D Independent,
     Texture2D Emission
-);
+)
+{
+    public bool IsWall { get; init; }
+}
 
 public static partial class TileLighting
 {
+    private readonly struct CaptureScope : IDisposable
+    {
+        private readonly TileLayerCapture? previousCapture;
+        private readonly TileLayerCapture? capture;
+
+        public CaptureScope(bool intoRenderTargets, WorldSceneLayerTarget layer, TileDrawingBase drawing, RenderScene? renderScene)
+        {
+            previousCapture = activeCapture;
+            activeCapture = null;
+
+            if (previousCapture is null && intoRenderTargets && renderScene is not null && IsTargetBound(layer))
+            {
+                capture = Buffers.Instance.Capture;
+                capture.Begin(layer, drawing, renderScene);
+                activeCapture = capture;
+            }
+        }
+
+        public void Dispose()
+        {
+            capture?.End();
+            activeCapture = previousCapture;
+        }
+    }
+
     public delegate void RenderScene(in TileLightingScene scene, ref Effect? effect);
 
-    public static event RenderScene? OnSceneReady;
+    public static event RenderScene? OnTileSceneReady;
+
+    public static event RenderScene? OnWallSceneReady;
 
     private static TileLayerCapture? activeCapture;
 
@@ -28,50 +59,40 @@ public static partial class TileLighting
     private static void ApplyHooks()
     {
         On_Main.DrawTiles += DrawTiles_CaptureSceneLayer;
-        On_TileDrawingBase.RestartLayeredBatch += RestartLayeredBatch_RenderTileLayer;
+        On_Main.DrawWalls += DrawWalls_CaptureSceneLayer;
+
+        // Can be inlined but the two methods we need these changes to propagate
+        // in are already edited.
+        On_TileDrawingBase.RestartLayeredBatch += RestartLayeredBatch_RenderLayer;
     }
 
     [OnUnload]
     private static void Unload()
     {
-        OnSceneReady = null;
+        OnTileSceneReady = null;
+        OnWallSceneReady = null;
         glowTexturesByTileType = [];
+        glowTexturesByWallType = [];
         activeCapture = null;
     }
 
     private static void DrawTiles_CaptureSceneLayer(On_Main.orig_DrawTiles orig, Main self, bool solidLayer, bool intoRenderTargets, int waterStyleOverride)
     {
-        var previousCapture = activeCapture;
-        try
-        {
-            activeCapture = null;
+        var layer = solidLayer ? Main.tileTarget : Main.tile2Target;
 
-            if (previousCapture is null && intoRenderTargets && OnSceneReady is not null)
-            {
-                var layer = solidLayer ? Main.tileTarget : Main.tile2Target;
-                if (IsTargetBound(layer))
-                {
-                    activeCapture = Buffers.Instance.BeginCapture(layer, solidLayer);
-                }
-            }
-
-            orig(self, solidLayer, intoRenderTargets, waterStyleOverride);
-        }
-        finally
-        {
-            if (previousCapture is null)
-            {
-                Buffers.Instance.EndCapture();
-            }
-
-            activeCapture = previousCapture;
-        }
+        using var scope = new CaptureScope(intoRenderTargets, layer, self.TilesRenderer, OnTileSceneReady);
+        orig(self, solidLayer, intoRenderTargets, waterStyleOverride);
     }
 
-    // TODO: Can be inlined!
-    private static void RestartLayeredBatch_RenderTileLayer(On_TileDrawingBase.orig_RestartLayeredBatch orig, TileDrawingBase self)
+    private static void DrawWalls_CaptureSceneLayer(On_Main.orig_DrawWalls orig, Main self, bool intoRenderTargets)
     {
-        if (activeCapture is not { } capture || self != Main.instance.TilesRenderer || !IsTargetBound(capture.Layer) || !Main.tileBatch._layeredSortingEnabled)
+        using var scope = new CaptureScope(intoRenderTargets, Main.wallTarget, self.WallsRenderer, OnWallSceneReady);
+        orig(self, intoRenderTargets);
+    }
+
+    private static void RestartLayeredBatch_RenderLayer(On_TileDrawingBase.orig_RestartLayeredBatch orig, TileDrawingBase self)
+    {
+        if (activeCapture is not { } capture || self != capture.BlockRenderer || !IsTargetBound(capture.Layer) || !Main.tileBatch._layeredSortingEnabled)
         {
             orig(self);
             return;
@@ -79,17 +100,17 @@ public static partial class TileLighting
 
         try
         {
-            var includeDeferredSprites =
-                (capture.Solid || Main.instance.TilesRenderer._specialTilesCount == 0)
-             && capture.DeferredSprites.CanFlushWithTileLayer(Main.spriteBatch);
-
+            // Non-solid layer special tiles may still draw before this so we
+            // need to be mindful of preserving draw order.
+            var hasPendingSpecialTiles = self is TileDrawing tiles && !capture.Solid && tiles._specialTilesCount != 0;
+            var includeDeferredSprites = !hasPendingSpecialTiles && capture.DeferredSprites.CanFlushWithLayer(Main.spriteBatch);
             if (Main.tileBatch._queuedSpriteCount == 0 && !includeDeferredSprites)
             {
                 orig(self);
                 return;
             }
 
-            Buffers.Instance.RenderTileLayer(capture, orig, self, includeDeferredSprites);
+            Buffers.Instance.RenderLayer(orig, includeDeferredSprites);
         }
         finally
         {

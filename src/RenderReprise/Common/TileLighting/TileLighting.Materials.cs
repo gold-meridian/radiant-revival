@@ -3,7 +3,6 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using Terraria;
 using Terraria.DataStructures;
@@ -20,7 +19,13 @@ partial class TileLighting
     {
         public WorldSceneLayerTarget Layer { get; private set; } = null!;
 
-        public bool Solid { get; private set; }
+        public TileDrawingBase BlockRenderer { get; private set; } = null!;
+
+        public RenderScene Render { get; private set; } = null!;
+
+        public bool IsWall => BlockRenderer is WallDrawing;
+
+        public bool Solid => Layer == Main.tileTarget;
 
         public bool IsWritingMaterialCodes;
         public TileDrawInfo? RelightableTile;
@@ -28,10 +33,11 @@ partial class TileLighting
         public readonly DeferredTileSprites DeferredSprites = new();
         public float[] MaterialCodesBySprite = [];
 
-        public void Begin(WorldSceneLayerTarget layer, bool solid)
+        public void Begin(WorldSceneLayerTarget layer, TileDrawingBase blockRenderer, RenderScene renderScene)
         {
             Layer = layer;
-            Solid = solid;
+            BlockRenderer = blockRenderer;
+            Render = renderScene;
             Array.Clear(MaterialCodesBySprite);
         }
 
@@ -40,6 +46,8 @@ partial class TileLighting
             DeferredSprites.Clear();
             RelightableTile = null;
             Layer = null!;
+            BlockRenderer = null!;
+            Render = null!;
         }
 
         public void SetLastSpriteMaterial(float materialCode, TileDrawInfo? drawInfo = null, bool usesSliceLighting = false)
@@ -71,6 +79,8 @@ partial class TileLighting
         }
     }
 
+    private const float emission_code = -1f;
+
     public static void MarkAlbedo(Color tint)
     {
         activeCapture?.SetLastSpriteMaterial(EncodeAlbedoTint(tint));
@@ -78,7 +88,7 @@ partial class TileLighting
 
     public static void MarkEmission()
     {
-        activeCapture?.SetLastSpriteMaterial(-1f);
+        activeCapture?.SetLastSpriteMaterial(emission_code);
     }
 
     private static float EncodeAlbedoTint(Color tint)
@@ -89,6 +99,9 @@ partial class TileLighting
     [OnLoad]
     private static void ApplyMaterialHooks()
     {
+        IL_TileDrawing.Draw += static il => CaptureCustomSprites(il, typeof(TileLoader));
+        IL_WallDrawing.DrawWalls += DrawWalls_IdentifyMaterials;
+
         IL_TileDrawing.DrawSingleTile += DrawSingleTile_IdentifyMaterials;
         IL_TileDrawing.DrawSingleTile_Flames += DrawSingleTile_Flames_MarkEmission;
 

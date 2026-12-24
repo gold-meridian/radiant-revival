@@ -16,7 +16,9 @@ float4 LightTiles(float2 uv : TEXCOORD0) : COLOR0
     float3 light = saturate(tex2D(LightMap, lightUv).rgb * GlobalBrightness);
     float3 color = surface.rgb * light + tex2D(Independent, uv).rgb;
 
-    // TODO: Layer padding may extend past light map.
+    // Keep Original where layer the layer extends beyond the light map.  This
+    // should only happen for off-screen padding, but may appear in consumers of
+    // resulting render targets.
     bool covered = all(lightUv >= LightMapBounds.xy) && all(lightUv <= LightMapBounds.zw);
     return covered ? float4(color, surface.a) : tex2D(Original, uv);
 }

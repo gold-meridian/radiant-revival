@@ -32,8 +32,9 @@ internal static class SmoothTileLighting
             data.lightMap?.Dispose();
         }
 
-        // TODO: RenderToTargets is run before the normal light texture is
-        //       populated so some work is duplicated here.
+        // TODO: World targets render before the light texture is populated so
+        //       it's done here manually.  See about fixing this later for
+        //       performance.
         public Texture2D GetLightMap(LightingEngineExport export)
         {
             var area = export.Area;
@@ -67,16 +68,18 @@ internal static class SmoothTileLighting
     [OnLoad]
     private static void Load()
     {
-        TileLighting.OnSceneReady += LightTiles;
+        TileLighting.OnTileSceneReady += LightLayer;
+        TileLighting.OnWallSceneReady += LightLayer;
     }
 
     [OnUnload]
     private static void Unload()
     {
-        TileLighting.OnSceneReady -= LightTiles;
+        TileLighting.OnTileSceneReady -= LightLayer;
+        TileLighting.OnWallSceneReady -= LightLayer;
     }
 
-    private static void LightTiles(in TileLightingScene scene, ref Effect? effect)
+    private static void LightLayer(in TileLightingScene scene, ref Effect? effect)
     {
         var export = LightingEngine.EngineExport;
         var area = export.Area;

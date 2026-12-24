@@ -50,7 +50,8 @@ partial class TileLighting
 
         public required WrapperShaderData<Assets.TileMaterials.Parameters> TileMaterials { get; init; }
 
-        private readonly TileLayerCapture capture = new();
+        public TileLayerCapture Capture { get; } = new();
+
         private readonly RenderTargetBinding[] materialTargets = new RenderTargetBinding[4];
         private SpriteBatch? spriteBatch;
 
@@ -71,21 +72,10 @@ partial class TileLighting
             data.ReleaseMaterialTargets();
         }
 
-        public TileLayerCapture BeginCapture(WorldSceneLayerTarget layer, bool solid)
-        {
-            capture.Begin(layer, solid);
-            return capture;
-        }
-
-        public void EndCapture()
-        {
-            capture.End();
-        }
-
-        public void RenderTileLayer(TileLayerCapture layerCapture, On_TileDrawingBase.orig_RestartLayeredBatch restartLayeredBatch, TileDrawingBase tileDrawing, bool includeDeferredSprites)
+        public void RenderLayer(On_TileDrawingBase.orig_RestartLayeredBatch restartLayeredBatch, bool includeDeferredSprites)
         {
             var device = Graphics.Device;
-            var layerTarget = (RenderTarget2D)layerCapture.Layer.Texture;
+            var layerTarget = (RenderTarget2D)Capture.Layer.Texture;
             var width = layerTarget.Width;
             var height = layerTarget.Height;
             {
@@ -96,17 +86,19 @@ partial class TileLighting
             }
 
             var scene = new TileLightingScene(
-                layerCapture.Layer,
-                layerCapture.Solid,
+                Capture.Layer,
+                Capture.Solid,
                 Original: GetMaterialTarget(0),
                 Albedo: GetMaterialTarget(1),
                 Independent: GetMaterialTarget(2),
                 Emission: GetMaterialTarget(3)
-            );
+            )
+            {
+                IsWall = Capture.IsWall,
+            };
 
-            // TODO: Mods may have already drawn stuff into the target so
-            //       preserve that as independently colored right now.  Look
-            //       into better detection later.
+            // TODO: Earlier draws are preserved as independently-lit quads.
+            //       Can we improve on this behavior?
             using var savedState = new SavedRenderState();
             try
             {
@@ -125,25 +117,25 @@ partial class TileLighting
                 device.Viewport = savedState.Viewport;
                 device.ScissorRectangle = savedState.ScissorRectangle;
                 {
-                    layerCapture.IsWritingMaterialCodes = true;
-                    restartLayeredBatch(tileDrawing);
+                    Capture.IsWritingMaterialCodes = true;
+                    restartLayeredBatch(Capture.BlockRenderer);
 
                     if (includeDeferredSprites)
                     {
-                        layerCapture.DeferredSprites.FlushWithTileLayer(Main.spriteBatch, TileMaterials.Shader);
+                        Capture.DeferredSprites.FlushWithLayer(Main.spriteBatch, TileMaterials.Shader);
                     }
                 }
             }
             finally
             {
-                layerCapture.IsWritingMaterialCodes = false;
+                Capture.IsWritingMaterialCodes = false;
                 device.SetRenderTarget(layerTarget);
             }
 
             var lightingEffect = default(Effect);
             try
             {
-                OnSceneReady?.Invoke(in scene, ref lightingEffect);
+                Capture.Render(in scene, ref lightingEffect);
             }
             finally
             {
