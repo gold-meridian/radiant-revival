@@ -35,6 +35,7 @@ public static partial class TileLighting
     private static void Unload()
     {
         OnSceneReady = null;
+        glowTexturesByTileType = [];
         activeCapture = null;
     }
 

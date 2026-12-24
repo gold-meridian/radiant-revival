@@ -4,6 +4,7 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
+using ReLogic.Content;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.GameContent.Drawing;
@@ -13,6 +14,21 @@ namespace RenderReprise.Common;
 
 partial class TileLighting
 {
+    private readonly record struct TileGlowTextures(
+        Asset<Texture2D>? Glow,
+        Asset<Texture2D>? GlowMask,
+        Asset<Texture2D>? Flame
+    )
+    {
+        public bool Contains(Texture2D texture)
+        {
+            // TODO: IsLoaded
+            return Glow is { IsLoaded: true } && Glow.Value == texture
+                || GlowMask is { IsLoaded: true } && GlowMask.Value == texture
+                || Flame is { IsLoaded: true } && Flame.Value == texture;
+        }
+    }
+
     private sealed class DeferredTileSprites
     {
         private readonly record struct SpriteMaterial(
@@ -98,6 +114,33 @@ partial class TileLighting
         }
     }
 
+    private static TileGlowTextures[] glowTexturesByTileType = [];
+
+    [ModSystemHooks.PostSetupContent]
+    private static void FindTileGlowTextures()
+    {
+        // This is lazy as hell but should also work well enough for common
+        // cases.  Hopefully other scenarios are largely covered by the more
+        // complex logic later.
+        glowTexturesByTileType = new TileGlowTextures[TileLoader.TileCount];
+        foreach (var tile in ModContent.GetContent<ModTile>())
+        {
+            var texturePath = tile.Texture;
+            glowTexturesByTileType[tile.Type] = new TileGlowTextures(
+                FindTexture(texturePath + "_Glow"),
+                FindTexture(texturePath + "_Glowmask"),
+                FindTexture(texturePath + "_Flame")
+            );
+        }
+
+        return;
+
+        static Asset<Texture2D>? FindTexture(string path)
+        {
+            return ModContent.RequestIfExists<Texture2D>(path, out var asset, AssetRequestMode.DoNotLoad) ? asset : null;
+        }
+    }
+
     [OnLoad]
     private static void ApplyCustomHooks()
     {
@@ -159,8 +202,14 @@ partial class TileLighting
 
         var tile = Main.tile[tileX, tileY];
         var tileType = tile.TileType;
+        if (tileType >= glowTexturesByTileType.Length)
+        {
+            return;
+        }
+
         var tileTexture = TextureAssets.Tile[tileType].Value;
         var tileLight = default(Color?);
+        var lastRelitSpriteIndex = -1;
         for (var i = firstNewSprite; i < spriteBatch.numSprites; i++)
         {
             ref var sprite = ref spriteBatch.vertexInfo[i];
@@ -172,9 +221,21 @@ partial class TileLighting
                 continue;
             }
 
-            // Guess emissive here since this is probably a premultiplied
-            // texture being drawn additively, which is glowy (flames use this).
-            if (spriteColor.A == 0 && spriteColor.PackedValue != 0)
+            // Additively-drawn textures are probably emissive when
+            // premultiplied.  Torch flames are drawn this way.
+            if ((spriteColor.A == 0 && spriteColor.PackedValue != 0) || glowTexturesByTileType[tileType].Contains(spriteTexture))
+            {
+                layerCapture.DeferredSprites.SetMaterial(spriteBatch, i, -1f);
+            }
+            // Second (arguably more common) emissive case is a white glowmask
+            // drawn directly over a texture right after that texture.
+            // TODO: Would be nice to be aware of glowmasks drawn after a
+            //       collection of regular textures.
+            else if (spriteColor == Color.White
+                  && spriteTexture != tileTexture
+                  && lastRelitSpriteIndex >= 0 && lastRelitSpriteIndex == i - 1
+                  && spriteBatch.textureInfo[lastRelitSpriteIndex] != spriteTexture
+                  && HasMatchingCorners(in sprite, in spriteBatch.vertexInfo[lastRelitSpriteIndex]))
             {
                 layerCapture.DeferredSprites.SetMaterial(spriteBatch, i, -1f);
             }
@@ -184,7 +245,18 @@ partial class TileLighting
                   && spriteColor == (tileLight ??= Lighting.GetColor(tileX, tileY)))
             {
                 layerCapture.DeferredSprites.SetMaterial(spriteBatch, i, EncodeAlbedoTint(Color.White));
+                lastRelitSpriteIndex = i;
             }
+        }
+
+        return;
+
+        static bool HasMatchingCorners(in SpriteBatch.VertexPositionColorTexture4 overlay, in SpriteBatch.VertexPositionColorTexture4 baseSprite)
+        {
+            return overlay.Position0 == baseSprite.Position0
+                && overlay.Position1 == baseSprite.Position1
+                && overlay.Position2 == baseSprite.Position2
+                && overlay.Position3 == baseSprite.Position3;
         }
     }
 

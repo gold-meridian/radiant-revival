@@ -1,6 +1,5 @@
 ﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Microsoft.Xna.Framework.Input;
 using RadiantRevival.Core;
 using RenderReprise.Common;
 using Terraria;
@@ -93,12 +92,11 @@ internal static class SmoothTileLighting
         var mapMin = new Vector2(0.5f) / mapSize;
         var mapMax = (new Vector2(area.Width, area.Height) - new Vector2(0.5f)) / mapSize;
 
-        var previewEmission = Main.keyState.IsKeyDown(Keys.RightShift);
         var renderer = Data.Instance.Shader;
         {
             renderer.Parameters.LightMapTransform = new Vector4(mapScale, mapOffset.X, mapOffset.Y);
             renderer.Parameters.LightMapBounds = new Vector4(mapMin.X, mapMin.Y, mapMax.X, mapMax.Y);
-            renderer.Parameters.GlobalBrightness = previewEmission ? 0f : Lighting.GlobalBrightness;
+            renderer.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
             renderer.Parameters.LightMap = new HlslSampler2D
             {
                 Texture = lightMap,
@@ -106,7 +104,7 @@ internal static class SmoothTileLighting
             };
             renderer.Parameters.Independent = new HlslSampler2D
             {
-                Texture = previewEmission ? scene.Emission : scene.Independent,
+                Texture = scene.Independent,
                 Sampler = SamplerState.PointClamp,
             };
             renderer.Parameters.Original = new HlslSampler2D
