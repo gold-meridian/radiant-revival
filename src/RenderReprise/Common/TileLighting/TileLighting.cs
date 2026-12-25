@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.GameContent.Drawing;
@@ -30,9 +31,10 @@ public static partial class TileLighting
             previousCapture = activeCapture;
             activeCapture = null;
 
-            if (previousCapture is null && intoRenderTargets && renderScene is not null && IsTargetBound(layer))
+            if (previousCapture is null && intoRenderTargets && renderScene is not null && IsTargetBound(layer)
+             && Buffers.Instance.Capture is { InUse: false } available)
             {
-                capture = Buffers.Instance.Capture;
+                capture = available;
                 capture.Begin(layer, drawing, renderScene);
                 activeCapture = capture;
             }

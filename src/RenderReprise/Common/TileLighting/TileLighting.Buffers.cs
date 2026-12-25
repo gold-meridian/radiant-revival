@@ -139,6 +139,11 @@ partial class TileLighting
             }
             finally
             {
+                if (!IsTargetBound(Capture.Layer))
+                {
+                    device.SetRenderTarget(layerTarget);
+                }
+
                 spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.Opaque, SamplerState.PointClamp, null, null, lightingEffect);
                 {
                     spriteBatch.Draw(lightingEffect is null ? scene.Original : scene.Albedo, Vector2.Zero, Color.White);

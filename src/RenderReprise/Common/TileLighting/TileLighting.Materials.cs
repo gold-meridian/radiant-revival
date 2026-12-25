@@ -23,9 +23,13 @@ partial class TileLighting
 
         public RenderScene Render { get; private set; } = null!;
 
+        public bool InUse => Render is not null;
+
         public bool IsWall => BlockRenderer is WallDrawing;
 
         public bool Solid => Layer == Main.tileTarget;
+
+        public int TaggedRangeEnd { get; private set; }
 
         public bool IsWritingMaterialCodes;
         public TileDrawInfo? RelightableTile;
@@ -38,11 +42,17 @@ partial class TileLighting
             Layer = layer;
             BlockRenderer = blockRenderer;
             Render = renderScene;
-            Array.Clear(MaterialCodesBySprite);
+        }
+
+        public void ClearTileMaterials()
+        {
+            Array.Clear(MaterialCodesBySprite, 0, TaggedRangeEnd);
+            TaggedRangeEnd = 0;
         }
 
         public void End()
         {
+            ClearTileMaterials();
             DeferredSprites.Clear();
             RelightableTile = null;
             Layer = null!;
@@ -76,6 +86,7 @@ partial class TileLighting
             }
 
             MaterialCodesBySprite[spriteIndex] = materialCode;
+            TaggedRangeEnd = int.Max(TaggedRangeEnd, spriteIndex + 1);
         }
     }
 
@@ -107,6 +118,11 @@ partial class TileLighting
 
         IL_TileDrawing.DrawBasicTile += MarkRelightableTileDraws;
         IL_TileDrawing.DrawSingleTile_SlicedBlock += MarkRelightableTileDraws;
+
+        MonoModHooks.Add(
+            typeof(SpriteBatch).GetMethod(nameof(SpriteBatch.PrepRenderState), BindingFlags.Instance | BindingFlags.NonPublic)!,
+            PrepRenderState_ClearSpriteMaterials
+        );
 
         MonoModHooks.Modify(
             typeof(TileBatch).GetMethod(nameof(TileBatch.FillVertexBuffer), BindingFlags.Instance | BindingFlags.NonPublic, [typeof(Texture2D), typeof(TileBatch.SpriteData[]), typeof(int), typeof(int), typeof(int)])!,
@@ -162,13 +178,13 @@ partial class TileLighting
                 return;
             }
 
-            if (drawInfo.finalColor == originalTileLight)
-            {
-                layerCapture.UnlitTileTint = Color.White;
-            }
-            else if (drawInfo.finalColor == originalTileLight.MultiplyRGB(drawInfo.colorTint))
+            if (drawInfo.colorTint != Color.White && drawInfo.finalColor == originalTileLight.MultiplyRGB(drawInfo.colorTint))
             {
                 layerCapture.UnlitTileTint = drawInfo.colorTint;
+            }
+            else if (drawInfo.finalColor == originalTileLight)
+            {
+                layerCapture.UnlitTileTint = Color.White;
             }
             else
             {
@@ -253,15 +269,27 @@ partial class TileLighting
 
         static void WriteMaterialCodesToVertices(TileBatch tileBatch, int sourceSpriteOffset, int spriteCount, int vertexBufferSpriteOffset)
         {
-            if (activeCapture is not { IsWritingMaterialCodes: true } layerCapture || tileBatch != Main.tileBatch)
+            if (activeCapture is not { TaggedRangeEnd: > 0 } layerCapture || tileBatch != Main.tileBatch)
             {
                 return;
             }
 
+            if (!layerCapture.IsWritingMaterialCodes)
+            {
+                layerCapture.ClearTileMaterials();
+                return;
+            }
+
             var vertices = tileBatch._vertices;
-            for (var i = 0; i < spriteCount && sourceSpriteOffset + i < layerCapture.MaterialCodesBySprite.Length; i++)
+            var taggedCount = int.Min(spriteCount, layerCapture.TaggedRangeEnd - sourceSpriteOffset);
+            for (var i = 0; i < taggedCount; i++)
             {
                 var materialCode = layerCapture.MaterialCodesBySprite[sourceSpriteOffset + i];
+                if (materialCode == 0f)
+                {
+                    continue;
+                }
+
                 var firstVertex = (vertexBufferSpriteOffset + i) * 4;
                 {
                     vertices[firstVertex + 0].Position.Z = materialCode;

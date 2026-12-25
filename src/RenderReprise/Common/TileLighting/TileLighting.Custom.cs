@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -20,72 +20,42 @@ partial class TileLighting
     {
         public bool Contains(Texture2D texture)
         {
-            // TODO: IsLoaded
-            return Glow is { IsLoaded: true } && Glow.Value == texture
-                || GlowMask is { IsLoaded: true } && GlowMask.Value == texture
-                || Flame is { IsLoaded: true } && Flame.Value == texture;
+            return Glow?.ownValue == texture || GlowMask?.ownValue == texture || Flame?.ownValue == texture;
         }
     }
 
     private sealed class DeferredTileSprites
     {
-        private readonly record struct SpriteMaterial(
-            Texture2D Texture,
-            Vector3 Position,
-            Color Color,
-            float MaterialCode
-        );
-
-        private SpriteMaterial[] materialsBySprite = [];
+        private float[] materialCodes = [];
         private int taggedRangeEnd;
 
         public void SetMaterial(SpriteBatch spriteBatch, int spriteIndex, float materialCode)
         {
-            if (spriteIndex >= materialsBySprite.Length)
+            if (spriteIndex >= materialCodes.Length)
             {
-                Array.Resize(ref materialsBySprite, spriteBatch.vertexInfo.Length);
+                Array.Resize(ref materialCodes, spriteBatch.vertexInfo.Length);
             }
 
-            ref var sprite = ref spriteBatch.vertexInfo[spriteIndex];
-            {
-                materialsBySprite[spriteIndex] = new SpriteMaterial(spriteBatch.textureInfo[spriteIndex], sprite.Position0, sprite.Color0, materialCode);
-            }
+            materialCodes[spriteIndex] = materialCode;
             taggedRangeEnd = int.Max(taggedRangeEnd, spriteIndex + 1);
         }
 
         public void Clear()
         {
-            Array.Clear(materialsBySprite, 0, taggedRangeEnd);
+            Array.Clear(materialCodes, 0, taggedRangeEnd);
             taggedRangeEnd = 0;
         }
 
-        // TODO: This obviously works with the very final bit of data but is it
-        //       even worthwhile?
         public bool CanFlushWithLayer(SpriteBatch spriteBatch)
         {
-            if (taggedRangeEnd == 0 || spriteBatch.numSprites == 0 || !CanCapture(spriteBatch))
+            if (taggedRangeEnd == 0 || taggedRangeEnd > spriteBatch.numSprites || !CanCapture(spriteBatch))
             {
                 return false;
             }
 
-            // Mods can end/restart the batch, so we need to be aware of whether
-            // the final data in the SpriteBatch is compatible with what we want
-            // to render.
             for (var i = 0; i < spriteBatch.numSprites; i++)
             {
-                ref var sprite = ref spriteBatch.vertexInfo[i];
-
-                // Ensure Z is within the range we support for default behavior,
-                // which is also what it should fall in when Z is used in a
-                // SpriteBatch with deferred ordering and depth disabled.
-                if (sprite.Position0.Z is < 0f or > 1f)
-                {
-                    return false;
-                }
-
-                if (i < taggedRangeEnd
-                 && materialsBySprite[i] is { MaterialCode: not 0f } material
-                 && (material.Texture != spriteBatch.textureInfo[i] || material.Position != sprite.Position0 || material.Color != sprite.Color0))
+                if (spriteBatch.vertexInfo[i].Position0.Z is < 0f or > 1f)
                 {
                     return false;
                 }
@@ -99,7 +69,7 @@ partial class TileLighting
             for (var i = 0; i < spriteBatch.numSprites; i++)
             {
                 ref var sprite = ref spriteBatch.vertexInfo[i];
-                var materialCode = i < taggedRangeEnd ? materialsBySprite[i].MaterialCode : 0f;
+                var materialCode = i < taggedRangeEnd ? materialCodes[i] : 0f;
                 {
                     sprite.Position0.Z = materialCode;
                     sprite.Position1.Z = materialCode;
@@ -149,6 +119,17 @@ partial class TileLighting
         static Asset<Texture2D>? FindTexture(string path)
         {
             return ModContent.RequestIfExists<Texture2D>(path, out var asset, AssetRequestMode.DoNotLoad) ? asset : null;
+        }
+    }
+
+    // TODO: Unify a lot of SpriteBatch hooks ugh
+    private static void PrepRenderState_ClearSpriteMaterials(Action<SpriteBatch> orig, SpriteBatch spriteBatch)
+    {
+        orig(spriteBatch);
+
+        if (activeCapture is { IsWritingMaterialCodes: false } capture && spriteBatch == Main.spriteBatch)
+        {
+            capture.DeferredSprites.Clear();
         }
     }
 
