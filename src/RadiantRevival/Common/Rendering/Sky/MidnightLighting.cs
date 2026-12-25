@@ -1,6 +1,4 @@
-﻿using System;
-using System.Diagnostics;
-using System.Linq;
+﻿using System.Diagnostics;
 using MonoMod.Cil;
 using Terraria;
 using Terraria.GameContent;
@@ -28,6 +26,7 @@ public sealed class MidnightLighting
         var jIndex = -1; // arg
 
         var skipDrawIndex = -1; // loc
+        var visibleIndex = -1;
 
         c.GotoNext(
             i => i.MatchLdarg(out iIndex),
@@ -37,7 +36,7 @@ public sealed class MidnightLighting
 
         c.GotoPrev(
             MoveType.Before,
-            i => i.MatchLdloc(out int _),
+            i => i.MatchLdloc(out visibleIndex),
             i => i.MatchAnd()
         );
 
@@ -46,35 +45,28 @@ public sealed class MidnightLighting
             i => i.MatchLdloc(out skipDrawIndex)
         );
 
+        c.EmitLdloc(visibleIndex);
         c.EmitLdarg(iIndex);
         c.EmitLdarg(jIndex);
-
-        c.EmitDelegate(EdgeTile);
-
-        c.EmitOr();
+        c.EmitStaticDelegateUnsafe(ShouldDrawTile);
 
         c.EmitStloc(skipDrawIndex);
         c.EmitLdloc(skipDrawIndex);
     }
 
-    private static bool EdgeTile(int i, int j)
+    private static bool ShouldDrawTile(bool draw, bool visible, int i, int j)
     {
-        var center = Main.tile[i, j];
-
-        if (!BlocksLight(center))
+        if (draw || !visible)
         {
-            return true;
+            return draw;
         }
 
-        Tile[] neighbors =
-        [
-            Main.tile[Math.Min(i + 1, Main.tile.Width), j],
-            Main.tile[Math.Max(i - 1, 0), j],
-            Main.tile[i, Math.Min(j + 1, Main.tile.Height)],
-            Main.tile[i, Math.Max(j - 1, 0)],
-        ];
-
-        return neighbors.Any(t => !BlocksLight(t));
+        return !BlocksLight(Main.tile[i, j])
+            || !BlocksLight(Main.tile[int.Min(i + 1, Main.tile.Width - 1), j])
+            || !BlocksLight(Main.tile[int.Max(i - 1, 0), j])
+            || !BlocksLight(Main.tile[i, int.Min(j + 1, Main.tile.Height - 1)])
+            || !BlocksLight(Main.tile[i, int.Max(j - 1, 0)])
+            || SmoothTileLighting.HasLitNeighbor(i, j);
 
         static bool BlocksLight(Tile tile)
         {

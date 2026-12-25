@@ -1,8 +1,10 @@
 ﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using MonoMod.Cil;
 using RadiantRevival.Core;
 using RenderReprise.Common;
 using Terraria;
+using Terraria.GameContent.Drawing;
 using Terraria.Graphics;
 using Terraria.ModLoader;
 
@@ -75,6 +77,7 @@ internal static class SmoothTileLighting
     [OnLoad]
     private static void Load()
     {
+        IL_WallDrawing.DrawWalls += DrawWalls_KeepPartiallyLitWalls;
         TileLighting.RegisterSpriteShader(LightLayer, PrepareSpriteShader);
         TileLighting.OnTileSceneReady += LightLayer;
         TileLighting.OnWallSceneReady += LightLayer;
@@ -86,6 +89,57 @@ internal static class SmoothTileLighting
         TileLighting.UnregisterSpriteShader(LightLayer);
         TileLighting.OnTileSceneReady -= LightLayer;
         TileLighting.OnWallSceneReady -= LightLayer;
+    }
+
+    public static bool HasLitNeighbor(int x, int y)
+    {
+        if (!TileLighting.IsCapturing)
+        {
+            return false;
+        }
+
+        var map = LightingEngine.EngineExport;
+        for (var i = x - 1; i <= x + 1; i++)
+        for (var j = y - 1; j <= y + 1; j++)
+        {
+            if (map.GetColor(i, j) != Vector3.Zero)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static void DrawWalls_KeepPartiallyLitWalls(ILContext il)
+    {
+        var c = new ILCursor(il);
+
+        var xIndex = VariableIndex.Invalid;
+        var yIndex = VariableIndex.Invalid;
+        c.GotoNext(
+            MoveType.Before,
+            x => x.MatchLdarg0(),
+            x => x.MatchLdflda<WallDrawing>(nameof(WallDrawing.drawBlackHelper)),
+            x => x.MatchLdloc(out xIndex),
+            x => x.MatchLdloc(out yIndex),
+            x => x.MatchCall<DrawBlackHelper>(nameof(DrawBlackHelper.DrawBlack))
+        );
+
+        var jumpToWallDrawing = c.DefineLabel();
+        c.MoveAfterLabels();
+        c.EmitLdloc((int)xIndex);
+        c.EmitLdloc((int)yIndex);
+        c.EmitStaticDelegateUnsafe(HasLitNeighbor);
+        c.EmitBrtrue(jumpToWallDrawing);
+
+        c.GotoNext(
+            MoveType.Before,
+            x => x.MatchLdsfld<Main>(nameof(Main.instance)),
+            x => x.MatchLdloc(out int _),
+            x => x.MatchCallOrCallvirt<Main>(nameof(Main.LoadWall))
+        );
+        c.MarkLabel(jumpToWallDrawing);
     }
 
     private static LayerLighting? GetLighting(WorldSceneLayerTarget layer)
