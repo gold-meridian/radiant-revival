@@ -13,53 +13,79 @@ namespace RadiantRevival.Common.Rendering.Mist;
 /// </summary>
 public sealed class MistSystem : ModSystem
 {
+    private sealed class Data : IStatic<Data>
+    {
+        public required WrapperShaderData<Assets.Weather.Mist.MistVelocityShader.Parameters> VelocityShader { get; init; }
+
+        public required WrapperShaderData<Assets.Weather.Mist.MistUpdateShader.Parameters> UpdateShader { get; init; }
+
+        public required WrapperShaderData<Assets.Weather.Mist.MistIntegrationBackstepShader.Parameters> BackstepIntegrationShader { get; init; }
+
+        public required WrapperShaderData<Assets.Weather.Mist.MistMacCormackAdvectionShader.Parameters> MacCormackIntegrationShader { get; init; }
+
+        public required WrapperShaderData<Assets.Weather.Mist.MistPostProcessingShader.Parameters> PostProcessingShader { get; init; }
+
+        public required RenderTargetLease MistTarget { get; init; }
+
+        public required RenderTargetLease MistTargetSwap { get; init; }
+
+        public required RenderTargetLease LightTarget { get; init; }
+
+        public required RenderTargetLease TileMaskTarget { get; init; }
+
+        public required RenderTargetLease LiquidMaskTarget { get; init; }
+
+        public required RenderTargetLease VelocityTarget { get; init; }
+
+        public required RenderTargetLease IntermediateAdvectedField { get; init; }
+
+        public const int PADDING = 240;
+
+        public static Data LoadData(Mod mod)
+        {
+            return Main.RunOnMainThread(
+                () => new Data
+                {
+                    MistTarget = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetTargetSize, RenderTargetDescriptor.Default with { Format = SurfaceFormat.Vector2 }),
+                    MistTargetSwap = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetTargetSize, RenderTargetDescriptor.Default with { Format = SurfaceFormat.Vector2 }),
+                    LightTarget = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetTargetSize, RenderTargetDescriptor.Default),
+                    TileMaskTarget = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetTargetSize, RenderTargetDescriptor.Default),
+                    LiquidMaskTarget = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetTargetSize, RenderTargetDescriptor.Default),
+                    VelocityTarget = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetTargetSize, RenderTargetDescriptor.Default with { Format = SurfaceFormat.Vector2 }),
+                    IntermediateAdvectedField = ScreenspaceTargetProvider.Shared.Create(Graphics.Device, GetTargetSize, RenderTargetDescriptor.Default with { Format = SurfaceFormat.Vector2 }),
+
+                    VelocityShader = Assets.Weather.Mist.MistVelocityShader.CreateAutoloadPass(),
+                    UpdateShader = Assets.Weather.Mist.MistUpdateShader.CreateAutoloadPass(),
+                    BackstepIntegrationShader = Assets.Weather.Mist.MistIntegrationBackstepShader.CreateAutoloadPass(),
+                    MacCormackIntegrationShader = Assets.Weather.Mist.MistMacCormackAdvectionShader.CreateAutoloadPass(),
+                    PostProcessingShader = Assets.Weather.Mist.MistPostProcessingShader.CreateAutoloadPass(),
+                }
+            ).GetAwaiter().GetResult();
+
+            static (int w, int h) GetTargetSize(int width, int height, int _, int _2)
+            {
+                return (width + PADDING * 2, height + PADDING * 2);
+            }
+        }
+
+        public static void UnloadData(Data data)
+        {
+            Main.RunOnMainThread(
+                () =>
+                {
+                    data.MistTarget.Dispose();
+                    data.MistTargetSwap.Dispose();
+                    data.LightTarget.Dispose();
+                    data.TileMaskTarget.Dispose();
+                    data.LiquidMaskTarget.Dispose();
+                    data.VelocityTarget.Dispose();
+                    data.IntermediateAdvectedField.Dispose();
+                }
+            );
+        }
+    }
+
     private Vector2 previousScreenPosition;
-
-    /// <summary>
-    ///     A swap state for <see cref="MistTarget"/>.
-    /// </summary>
-    private static RenderTargetLease? MistTargetSwap
-    {
-        get;
-        set;
-    }
-
-    /// <summary>
-    ///     An intermeidate advection field for mist
-    ///     for use with MacCormack advection.
-    /// </summary>
-    private static RenderTargetLease? IntermediateAdvectedField
-    {
-        get;
-        set;
-    }
-
-    /// <summary>
-    ///     The liquid target mask used by this system.
-    /// </summary>
-    public static RenderTargetLease? LiquidMaskTarget
-    {
-        get;
-        private set;
-    }
-
-    /// <summary>
-    ///     The composited tile and liquid target mask used by this system.
-    /// </summary>
-    public static RenderTargetLease? TileMaskTarget
-    {
-        get;
-        private set;
-    }
-
-    /// <summary>
-    ///     The light target used by this system.
-    /// </summary>
-    public static RenderTargetLease? LightTarget
-    {
-        get;
-        private set;
-    }
 
     /// <summary>
     ///     The mist render target for the game scene.
@@ -67,20 +93,38 @@ public sealed class MistSystem : ModSystem
     ///     The red channel encodes advecting density, the green channel
     ///     encodes a
     /// </summary>
-    public static RenderTargetLease? MistTarget
-    {
-        get;
-        private set;
-    }
+    public static RenderTargetLease? MistTarget => Data.Instance.MistTarget;
+
+    /// <summary>
+    ///     A swap state for <see cref="MistTarget"/>.
+    /// </summary>
+    private static RenderTargetLease? MistTargetSwap => Data.Instance.MistTargetSwap;
+
+    /// <summary>
+    ///     The light target used by this system.
+    /// </summary>
+    public static RenderTargetLease? LightTarget => Data.Instance.LightTarget;
+
+    /// <summary>
+    ///     The composited tile and liquid target mask used by this system.
+    /// </summary>
+    public static RenderTargetLease? TileMaskTarget => Data.Instance.TileMaskTarget;
+
+    /// <summary>
+    ///     The liquid target mask used by this system.
+    /// </summary>
+    public static RenderTargetLease? LiquidMaskTarget => Data.Instance.LiquidMaskTarget;
 
     /// <summary>
     ///     The mist velocity render target.
     /// </summary>
-    public static RenderTargetLease? VelocityTarget
-    {
-        get;
-        private set;
-    }
+    public static RenderTargetLease? VelocityTarget => Data.Instance.VelocityTarget;
+
+    /// <summary>
+    ///     An intermeidate advection field for mist
+    ///     for use with MacCormack advection.
+    /// </summary>
+    private static RenderTargetLease? IntermediateAdvectedField => Data.Instance.IntermediateAdvectedField;
 
     public override void PostDrawTiles()
     {
@@ -88,29 +132,8 @@ public sealed class MistSystem : ModSystem
         if (sky.FadeOpacity <= 0f)
             return;
 
-        var padding = 240;
-        MistTarget ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w + padding * 2, h + padding * 2), RenderTargetDescriptor.Default with
-        {
-            Format = SurfaceFormat.Vector2
-        });
-        MistTargetSwap ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w + padding * 2, h + padding * 2), RenderTargetDescriptor.Default with
-        {
-            Format = SurfaceFormat.Vector2
-        });
-        IntermediateAdvectedField ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w + padding * 2, h + padding * 2), RenderTargetDescriptor.Default with
-        {
-            Format = SurfaceFormat.Vector2
-        });
-        VelocityTarget ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w + padding * 2, h + padding * 2), RenderTargetDescriptor.Default with
-        {
-            Format = SurfaceFormat.Vector2
-        });
-        LightTarget ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w + padding * 2, h + padding * 2));
-        TileMaskTarget ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w + padding * 2, h + padding * 2));
-        LiquidMaskTarget ??= ScreenspaceTargetProvider.Shared.Create(Graphics.Device, (w, h) => (w + padding * 2, h + padding * 2));
-
         if (!Main.gamePaused)
-            Update(padding);
+            Update();
 
         Render(sky.FadeOpacity);
 
@@ -121,14 +144,14 @@ public sealed class MistSystem : ModSystem
     ///     Initializes all targets that exist defined relative to
     ///     the padding context of this system.
     /// </summary>
-    private static void InitializeRelativeTargets(int padding)
+    private static void InitializeRelativeTargets()
     {
         if (TileMaskTarget is null || LiquidMaskTarget is null || LightTarget is null)
         {
             return;
         }
 
-        var cameraWiseOffset = -Main.screenPosition + Vector2.One * padding;
+        var cameraWiseOffset = -Main.screenPosition + Vector2.One * Data.PADDING;
         using (TileMaskTarget.Scope(clearColor: Color.Transparent))
         {
             Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
@@ -145,7 +168,7 @@ public sealed class MistSystem : ModSystem
         using (LightTarget.Scope(clearColor: Color.Transparent))
         {
             Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
-            Main.spriteBatch.Draw(LightingEngine.TileSpaceBuffer.Target, Vector2.One * padding, Color.White);
+            Main.spriteBatch.Draw(LightingEngine.TileSpaceBuffer.Target, Vector2.One * Data.PADDING, Color.White);
             Main.spriteBatch.End();
         }
     }
@@ -197,10 +220,10 @@ public sealed class MistSystem : ModSystem
     ///     so as to locally influence the guidance of motion in
     ///     the mist density field.
     /// </summary>
-    private static void WriteEntityMotionSources(int padding, int side)
+    private static void WriteEntityMotionSources(int side)
     {
         var bloomCircle = Assets.Weather.Mist.BloomCirclePinpoint.Asset.Value;
-        var globalDrawOffset = -Main.screenPosition + Vector2.One * padding;
+        var globalDrawOffset = -Main.screenPosition + Vector2.One * Data.PADDING;
         var baseSwirlOffsetDistance = 32f;
 
         foreach (var p in Main.ActivePlayers)
@@ -279,12 +302,12 @@ public sealed class MistSystem : ModSystem
     /// <summary>
     ///     Updates the entire system by one frame.
     /// </summary>
-    private void Update(int padding)
+    private void Update()
     {
         if (MistTarget is null || MistTargetSwap is null || VelocityTarget is null || IntermediateAdvectedField is null)
             return;
 
-        InitializeRelativeTargets(padding);
+        InitializeRelativeTargets();
 
         using (MistTarget.Scope(clearColor: Color.Transparent))
         {
@@ -298,7 +321,7 @@ public sealed class MistSystem : ModSystem
             // This is done so as to create interesting vortex-like
             // effects due to strong, nearby swirl differentials.
             Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.Additive, SamplerState.LinearWrap, DepthStencilState.None, RasterizerState.CullNone);
-            WriteEntityMotionSources(padding, -1);
+            WriteEntityMotionSources(-1);
             Main.spriteBatch.End();
 
             var subtractive = new BlendState()
@@ -311,7 +334,7 @@ public sealed class MistSystem : ModSystem
                 AlphaDestinationBlend = Blend.One,
             };
             Main.spriteBatch.Begin(SpriteSortMode.Deferred, subtractive, SamplerState.LinearWrap, DepthStencilState.None, RasterizerState.CullNone);
-            WriteEntityMotionSources(padding, 1);
+            WriteEntityMotionSources(1);
             Main.spriteBatch.End();
         }
         using (VelocityTarget.Scope(clearColor: Color.Transparent))
