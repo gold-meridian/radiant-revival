@@ -1,11 +1,13 @@
-﻿global using static RadiantRevival.Common.ShaderMacros;
-using Microsoft.Xna.Framework;
+﻿using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Terraria;
 
 namespace RadiantRevival.Common;
 
 internal static class ShaderMacros
 {
+    public static Vector2 ViewportSize => new Vector2(Main.instance.GraphicsDevice.Viewport.Width, Main.instance.GraphicsDevice.Viewport.Height);
+
     public static Vector2 TextureSize(int register)
     {
         if (Graphics.Device.Textures[register] is not Texture2D tex)

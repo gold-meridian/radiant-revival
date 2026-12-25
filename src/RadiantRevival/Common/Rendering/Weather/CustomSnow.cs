@@ -213,7 +213,7 @@ public static class CustomSnow
     {
         On_Main.DoDraw_WallsTilesNPCs += RenderBackground;
         On_Main.snowing += CreateSnowParticles;
-        
+
         Main.OnPostDraw += RenderForeground;
 
         // Camera mode finishes rendering without calling OnPostDraw so do it
@@ -260,6 +260,7 @@ public static class CustomSnow
     {
         if (Main.remixWorld)
             return;
+        return;
 
         if (Main.gamePaused || Main.SceneMetrics.SnowTileCount <= 0)
             return;
