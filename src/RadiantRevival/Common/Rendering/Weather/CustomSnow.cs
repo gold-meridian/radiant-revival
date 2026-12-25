@@ -260,7 +260,6 @@ public static class CustomSnow
     {
         if (Main.remixWorld)
             return;
-        return;
 
         if (Main.gamePaused || Main.SceneMetrics.SnowTileCount <= 0)
             return;
