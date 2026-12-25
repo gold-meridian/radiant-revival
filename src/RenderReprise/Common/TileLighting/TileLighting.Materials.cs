@@ -23,6 +23,8 @@ partial class TileLighting
 
         public RenderScene Render { get; private set; } = null!;
 
+        public Func<WorldSceneLayerTarget, Effect?>? PrepareShader { get; private set; }
+
         public bool InUse => Render is not null;
 
         public bool IsWall => BlockRenderer is WallDrawing;
@@ -42,6 +44,9 @@ partial class TileLighting
             Layer = layer;
             BlockRenderer = blockRenderer;
             Render = renderScene;
+            PrepareShader = renderScene.HasSingleTarget && sprite_shaders.TryGetValue(renderScene, out var prepareShader)
+                ? prepareShader
+                : null;
         }
 
         public void ClearTileMaterials()
@@ -58,6 +63,7 @@ partial class TileLighting
             Layer = null!;
             BlockRenderer = null!;
             Render = null!;
+            PrepareShader = null;
         }
 
         public void SetLastSpriteMaterial(float materialCode, TileDrawInfo? drawInfo = null, bool usesSliceLighting = false)

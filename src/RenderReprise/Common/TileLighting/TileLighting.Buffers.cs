@@ -74,6 +74,24 @@ partial class TileLighting
 
         public void RenderLayer(On_TileDrawingBase.orig_RestartLayeredBatch restartLayeredBatch, bool includeDeferredSprites)
         {
+            using var savedState = new SavedRenderState();
+
+            if (Capture.PrepareShader is { } prepareShader)
+            {
+                Main.tileBatch._spriteBatch.PrepRenderState();
+
+                if (prepareShader(Capture.Layer) is { } shader)
+                {
+                    FlushSprites(restartLayeredBatch, shader, includeDeferredSprites);
+                }
+                else
+                {
+                    restartLayeredBatch(Capture.BlockRenderer);
+                }
+
+                return;
+            }
+
             var device = Graphics.Device;
             var layerTarget = (RenderTarget2D)Capture.Layer.Texture;
             var width = layerTarget.Width;
@@ -97,9 +115,6 @@ partial class TileLighting
                 IsWall = Capture.IsWall,
             };
 
-            // TODO: Earlier draws are preserved as independently-lit quads.
-            //       Can we improve on this behavior?
-            using var savedState = new SavedRenderState();
             try
             {
                 TileMaterials.Parameters.MatrixTransform = Matrix.CreateOrthographicOffCenter(0, width, height, 0, 0, 1);
@@ -117,18 +132,11 @@ partial class TileLighting
                 device.Viewport = savedState.Viewport;
                 device.ScissorRectangle = savedState.ScissorRectangle;
                 {
-                    Capture.IsWritingMaterialCodes = true;
-                    restartLayeredBatch(Capture.BlockRenderer);
-
-                    if (includeDeferredSprites)
-                    {
-                        Capture.DeferredSprites.FlushWithLayer(Main.spriteBatch, TileMaterials.Shader);
-                    }
+                    FlushSprites(restartLayeredBatch, TileMaterials.Shader, includeDeferredSprites);
                 }
             }
             finally
             {
-                Capture.IsWritingMaterialCodes = false;
                 device.SetRenderTarget(layerTarget);
             }
 
@@ -149,6 +157,24 @@ partial class TileLighting
                     spriteBatch.Draw(lightingEffect is null ? scene.Original : scene.Albedo, Vector2.Zero, Color.White);
                 }
                 spriteBatch.End();
+            }
+        }
+
+        private void FlushSprites(On_TileDrawingBase.orig_RestartLayeredBatch restartLayeredBatch, Effect shader, bool includeDeferredSprites)
+        {
+            Capture.IsWritingMaterialCodes = true;
+            try
+            {
+                restartLayeredBatch(Capture.BlockRenderer);
+
+                if (includeDeferredSprites)
+                {
+                    Capture.DeferredSprites.FlushWithLayer(Main.spriteBatch, shader);
+                }
+            }
+            finally
+            {
+                Capture.IsWritingMaterialCodes = false;
             }
         }
 

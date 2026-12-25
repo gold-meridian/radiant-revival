@@ -3,6 +3,7 @@ using Microsoft.Xna.Framework.Graphics;
 using RadiantRevival.Core;
 using RenderReprise.Common;
 using Terraria;
+using Terraria.Graphics;
 using Terraria.ModLoader;
 
 namespace RadiantRevival.Common;
@@ -15,6 +16,8 @@ internal static class SmoothTileLighting
 
         public required WrapperShaderData<Assets.SmoothLighting.TileLightingSampler.Parameters> Shader { get; init; }
 
+        public required WrapperShaderData<Assets.SmoothLighting.TileSpriteLighting.Parameters> SpriteShader { get; init; }
+
         private Texture2D? lightMap;
         private Color[] colors = [];
         private LightingEngineExport? uploaded;
@@ -24,6 +27,7 @@ internal static class SmoothTileLighting
             return new Data
             {
                 Shader = Assets.SmoothLighting.TileLightingSampler.CreateTileLightingShader(),
+                SpriteShader = Assets.SmoothLighting.TileSpriteLighting.CreateLightSprites(),
             };
         }
 
@@ -32,9 +36,6 @@ internal static class SmoothTileLighting
             data.lightMap?.Dispose();
         }
 
-        // TODO: World targets render before the light texture is populated so
-        //       it's done here manually.  See about fixing this later for
-        //       performance.
         public Texture2D GetLightMap(LightingEngineExport export)
         {
             var area = export.Area;
@@ -65,9 +66,16 @@ internal static class SmoothTileLighting
         }
     }
 
+    private readonly record struct LayerLighting(
+        HlslSampler2D LightMap,
+        Vector4 Transform,
+        Vector4 Bounds
+    );
+
     [OnLoad]
     private static void Load()
     {
+        TileLighting.RegisterSpriteShader(LightLayer, PrepareSpriteShader);
         TileLighting.OnTileSceneReady += LightLayer;
         TileLighting.OnWallSceneReady += LightLayer;
     }
@@ -75,36 +83,70 @@ internal static class SmoothTileLighting
     [OnUnload]
     private static void Unload()
     {
+        TileLighting.UnregisterSpriteShader(LightLayer);
         TileLighting.OnTileSceneReady -= LightLayer;
         TileLighting.OnWallSceneReady -= LightLayer;
     }
 
-    private static void LightLayer(in TileLightingScene scene, ref Effect? effect)
+    private static LayerLighting? GetLighting(WorldSceneLayerTarget layer)
     {
         var export = LightingEngine.EngineExport;
         var area = export.Area;
-        if (effect is not null || area.Width < 2 || area.Height < 2)
+        if (area.Width < 2 || area.Height < 2)
         {
-            return;
+            return null;
         }
 
         var lightMap = Data.Instance.GetLightMap(export);
         var mapSize = lightMap.Size();
-        var mapScale = scene.Albedo.Size() / (mapSize * 16f);
-        var mapOffset = (scene.Layer.Position / 16f - area.Location.ToVector2()) / mapSize;
+        var mapScale = layer.Texture.Size() / (mapSize * 16f);
+        var mapOffset = (layer.Position / 16f - area.Location.ToVector2()) / mapSize;
         var mapMin = new Vector2(0.5f) / mapSize;
         var mapMax = (new Vector2(area.Width, area.Height) - new Vector2(0.5f)) / mapSize;
 
-        var renderer = Data.Instance.Shader;
-        {
-            renderer.Parameters.LightMapTransform = new Vector4(mapScale, mapOffset.X, mapOffset.Y);
-            renderer.Parameters.LightMapBounds = new Vector4(mapMin.X, mapMin.Y, mapMax.X, mapMax.Y);
-            renderer.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
-            renderer.Parameters.LightMap = new HlslSampler2D
+        return new LayerLighting(
+            new HlslSampler2D
             {
                 Texture = lightMap,
                 Sampler = SamplerState.LinearClamp,
-            };
+            },
+            new Vector4(mapScale, mapOffset.X, mapOffset.Y),
+            new Vector4(mapMin.X, mapMin.Y, mapMax.X, mapMax.Y)
+        );
+    }
+
+    private static Effect? PrepareSpriteShader(WorldSceneLayerTarget layer)
+    {
+        if (GetLighting(layer) is not { } lighting)
+        {
+            return null;
+        }
+
+        var renderer = Data.Instance.SpriteShader;
+        {
+            renderer.Parameters.MatrixTransform = Matrix.CreateOrthographicOffCenter(0, layer.Texture.Width, layer.Texture.Height, 0, 0, 1);
+            renderer.Parameters.LightMapTransform = lighting.Transform;
+            renderer.Parameters.LightMapBounds = lighting.Bounds;
+            renderer.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
+            renderer.Parameters.LightMap = lighting.LightMap;
+        }
+        renderer.Apply();
+        return renderer.Shader;
+    }
+
+    private static void LightLayer(in TileLightingScene scene, ref Effect? effect)
+    {
+        if (effect is not null || GetLighting(scene.Layer) is not { } lighting)
+        {
+            return;
+        }
+
+        var renderer = Data.Instance.Shader;
+        {
+            renderer.Parameters.LightMapTransform = lighting.Transform;
+            renderer.Parameters.LightMapBounds = lighting.Bounds;
+            renderer.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
+            renderer.Parameters.LightMap = lighting.LightMap;
             renderer.Parameters.Independent = new HlslSampler2D
             {
                 Texture = scene.Independent,

@@ -49,13 +49,25 @@ public static partial class TileLighting
 
     public delegate void RenderScene(in TileLightingScene scene, ref Effect? effect);
 
+    public static bool IsCapturing => activeCapture is { IsWritingMaterialCodes: false } && Main.tileBatch._layeredSortingEnabled;
+
     public static event RenderScene? OnTileSceneReady;
 
     public static event RenderScene? OnWallSceneReady;
 
+    private static readonly Dictionary<RenderScene, Func<WorldSceneLayerTarget, Effect?>> sprite_shaders = [];
+
     private static TileLayerCapture? activeCapture;
 
-    public static bool IsCapturing => activeCapture is { IsWritingMaterialCodes: false } && Main.tileBatch._layeredSortingEnabled;
+    public static void RegisterSpriteShader(RenderScene renderer, Func<WorldSceneLayerTarget, Effect?> prepareShader)
+    {
+        sprite_shaders.Add(renderer, prepareShader);
+    }
+
+    public static void UnregisterSpriteShader(RenderScene renderer)
+    {
+        sprite_shaders.Remove(renderer);
+    }
 
     [OnLoad]
     private static void ApplyHooks()
@@ -73,6 +85,7 @@ public static partial class TileLighting
     {
         OnTileSceneReady = null;
         OnWallSceneReady = null;
+        sprite_shaders.Clear();
         glowTexturesByTileType = [];
         glowTexturesByWallType = [];
         activeCapture = null;
