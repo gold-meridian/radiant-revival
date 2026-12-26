@@ -71,8 +71,11 @@ internal static class SmoothTileLighting
     private readonly record struct LayerLighting(
         HlslSampler2D LightMap,
         Vector4 Transform,
-        Vector4 Bounds
+        Vector4 Bounds,
+        Vector4 Grid
     );
+
+    private static float SliceBlend => float.Clamp(LightingConfig.Instance.SliceBlend, 0f, 1f);
 
     [OnLoad]
     private static void Load()
@@ -165,7 +168,8 @@ internal static class SmoothTileLighting
                 Sampler = SamplerState.LinearClamp,
             },
             new Vector4(mapScale, mapOffset.X, mapOffset.Y),
-            new Vector4(mapMin.X, mapMin.Y, mapMax.X, mapMax.Y)
+            new Vector4(mapMin.X, mapMin.Y, mapMax.X, mapMax.Y),
+            new Vector4(mapSize.X, mapSize.Y, 1f / mapSize.X, 1f / mapSize.Y)
         );
     }
 
@@ -181,6 +185,8 @@ internal static class SmoothTileLighting
             renderer.Parameters.MatrixTransform = Matrix.CreateOrthographicOffCenter(0, layer.Texture.Width, layer.Texture.Height, 0, 0, 1);
             renderer.Parameters.LightMapTransform = lighting.Transform;
             renderer.Parameters.LightMapBounds = lighting.Bounds;
+            renderer.Parameters.LightGrid = lighting.Grid;
+            renderer.Parameters.SliceBlend = layer == Main.tileTarget ? SliceBlend : 0f;
             renderer.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
             renderer.Parameters.LightMap = lighting.LightMap;
         }
@@ -199,6 +205,8 @@ internal static class SmoothTileLighting
         {
             renderer.Parameters.LightMapTransform = lighting.Transform;
             renderer.Parameters.LightMapBounds = lighting.Bounds;
+            renderer.Parameters.LightGrid = lighting.Grid;
+            renderer.Parameters.SliceBlend = scene.Solid ? SliceBlend : 0f;
             renderer.Parameters.GlobalBrightness = Lighting.GlobalBrightness;
             renderer.Parameters.LightMap = lighting.LightMap;
             renderer.Parameters.Independent = new HlslSampler2D

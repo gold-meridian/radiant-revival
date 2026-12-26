@@ -1,1 +1,12 @@
 UI.ModIcon.ModName: RADIANT REVIVAL
+
+Configs: {
+	LightingConfig: {
+		DisplayName: Lighting Config
+
+		SliceBlend: {
+			Label: Slice Blend
+			Tooltip: ""
+		}
+	}
+}
