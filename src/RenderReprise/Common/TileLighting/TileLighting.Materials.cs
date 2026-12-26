@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Microsoft.Xna.Framework;
@@ -31,6 +32,8 @@ partial class TileLighting
 
         public bool Solid => Layer == Main.tileTarget;
 
+        public Rectangle UnslicedArea { get; private set; }
+
         public int TaggedRangeEnd { get; private set; }
 
         public bool IsWritingMaterialCodes;
@@ -43,10 +46,11 @@ partial class TileLighting
         {
             Layer = layer;
             BlockRenderer = blockRenderer;
+
+            var shader = renderScene.HasSingleTarget ? sprite_shaders.GetValueOrDefault(renderScene) : default(SpriteShader);
+            UnslicedArea = Solid && shader.GetUnslicedArea is { } getArea ? getArea() : Rectangle.Empty;
+            PrepareShader = shader.Prepare;
             Render = renderScene;
-            PrepareShader = renderScene.HasSingleTarget && sprite_shaders.TryGetValue(renderScene, out var prepareShader)
-                ? prepareShader
-                : null;
         }
 
         public void ClearTileMaterials()
@@ -123,6 +127,7 @@ partial class TileLighting
         IL_TileDrawing.DrawSingleTile_Flames += DrawSingleTile_Flames_MarkEmission;
 
         IL_TileDrawing.DrawBasicTile += MarkRelightableTileDraws;
+        IL_TileDrawing.DrawSingleTile_SlicedBlock += DrawSingleTile_SlicedBlock_SkipSlices;
         IL_TileDrawing.DrawSingleTile_SlicedBlock += MarkRelightableTileDraws;
 
         MonoModHooks.Add(
@@ -223,6 +228,33 @@ partial class TileLighting
         while (c.TryGotoNext(MoveType.After, x => x.MatchCallOrCallvirt<TileBatch>(nameof(TileBatch.Draw))))
         {
             c.EmitStaticDelegateUnsafe(MarkEmission);
+        }
+    }
+
+    private static void DrawSingleTile_SlicedBlock_SkipSlices(ILContext il)
+    {
+        var c = new ILCursor(il);
+
+        c.GotoNext(x => x.MatchLdfld<TileDrawInfo>(nameof(TileDrawInfo.finalColor)));
+        c.GotoPrev(MoveType.Before, x => x.MatchLdsfld<Main>(nameof(Main.tileBatch)));
+        var singleSprite = c.MarkLabel();
+
+        c.Index = 0;
+        c.EmitLdarg2(); // tileX
+        c.EmitLdarg3(); // tileY
+        c.EmitLdarg(4); // drawData
+        c.EmitStaticDelegateUnsafe(CanSkipSlices);
+        c.EmitBrtrue(singleSprite);
+        return;
+
+        static bool CanSkipSlices(int x, int y, TileDrawInfo drawInfo)
+        {
+            return activeCapture is { } capture
+                && capture.RelightableTile == drawInfo
+                && capture.UnslicedArea.Contains(x, y)
+                && drawInfo is { tileWidth: 16, tileHeight: 16, tileSpriteEffect: SpriteEffects.None }
+                && capture.UnlitTileTint == drawInfo.colorTint
+                && IsCapturing;
         }
     }
 

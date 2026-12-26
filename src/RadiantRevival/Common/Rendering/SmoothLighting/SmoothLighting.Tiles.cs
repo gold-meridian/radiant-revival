@@ -81,7 +81,7 @@ internal static class SmoothTileLighting
     private static void Load()
     {
         IL_WallDrawing.DrawWalls += DrawWalls_KeepPartiallyLitWalls;
-        TileLighting.RegisterSpriteShader(LightLayer, PrepareSpriteShader);
+        TileLighting.RegisterSpriteShader(LightLayer, PrepareSpriteShader, GetUnslicedArea);
         TileLighting.OnTileSceneReady += LightLayer;
         TileLighting.OnWallSceneReady += LightLayer;
     }
@@ -92,6 +92,20 @@ internal static class SmoothTileLighting
         TileLighting.UnregisterSpriteShader(LightLayer);
         TileLighting.OnTileSceneReady -= LightLayer;
         TileLighting.OnWallSceneReady -= LightLayer;
+    }
+
+    private static Rectangle GetUnslicedArea()
+    {
+        // The entire processed area doesn't need slices, but anything beyond
+        // the export does since the shader won't handle it.
+        var area = LightingEngine.EngineExport.Area;
+        if (area.Width <= 2 || area.Height <= 2)
+        {
+            return Rectangle.Empty;
+        }
+
+        area.Inflate(-1, -1);
+        return area;
     }
 
     public static bool HasLitNeighbor(int x, int y)

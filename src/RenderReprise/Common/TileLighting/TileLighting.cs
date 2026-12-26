@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.GameContent.Drawing;
@@ -47,6 +48,11 @@ public static partial class TileLighting
         }
     }
 
+    private readonly record struct SpriteShader(
+        Func<WorldSceneLayerTarget, Effect?> Prepare,
+        Func<Rectangle>? GetUnslicedArea
+    );
+
     public delegate void RenderScene(in TileLightingScene scene, ref Effect? effect);
 
     public static bool IsCapturing => activeCapture is { IsWritingMaterialCodes: false } && Main.tileBatch._layeredSortingEnabled;
@@ -55,13 +61,17 @@ public static partial class TileLighting
 
     public static event RenderScene? OnWallSceneReady;
 
-    private static readonly Dictionary<RenderScene, Func<WorldSceneLayerTarget, Effect?>> sprite_shaders = [];
+    private static readonly Dictionary<RenderScene, SpriteShader> sprite_shaders = [];
 
     private static TileLayerCapture? activeCapture;
 
-    public static void RegisterSpriteShader(RenderScene renderer, Func<WorldSceneLayerTarget, Effect?> prepareShader)
+    public static void RegisterSpriteShader(
+        RenderScene renderer,
+        Func<WorldSceneLayerTarget, Effect?> prepareShader,
+        Func<Rectangle>? getUnslicedArea = null
+    )
     {
-        sprite_shaders.Add(renderer, prepareShader);
+        sprite_shaders.Add(renderer, new SpriteShader(prepareShader, getUnslicedArea));
     }
 
     public static void UnregisterSpriteShader(RenderScene renderer)
