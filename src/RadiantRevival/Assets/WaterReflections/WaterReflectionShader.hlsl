@@ -8,6 +8,7 @@ sampler2D intimidatingDepthBuffer : register(s3);
 sampler2D noiseTexture : register(s4);
 sampler2D waterDistortionTexture : register(s5);
 sampler2D liquidTypeMask : register(s6);
+sampler2D lightTexture : register(s7);
 
 float perspectiveWarpIntensity;
 float horizonLineY;
@@ -19,6 +20,8 @@ float reflectionLightSharpnessFactor;
 float2 zoom;
 float2 screenPosition;
 float2 screenSize;
+float4 lightMapTransform;
+float4 baseTileLight;
 
 float2 CalculateReflectedUv(float2 uv, float2 reflectionOrigin)
 {
@@ -68,7 +71,10 @@ float2 CalculateParallaxedReflectionUv(float2 uv)
     // secondly where they'll end up being.
     float2 baseOrigin = float2(0.5, CalculateLineY(uv));
     float2 result = CalculateReflectedUv(uv, baseOrigin);
-    float2 baseResult = result;
+    float baseDepth = tex2D(intimidatingDepthBuffer, result).x;
+    float baseParallax = CalculateParallax(baseDepth);
+    if (baseParallax <= 0.1)
+        return result;
     
     [unroll(8)]
     for (int i = 0; i < 8; i++)
@@ -138,13 +144,14 @@ float4 ApplyPostProcessing(float4 baseResult, bool shimmer)
     return postProcessedResult;
 }
 
-float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) : COLOR0
+float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0, float2 position : SV_Position) : COLOR0
 {
     float2 offsetUv = uv + CalculateWaterTurbulenceDistortion(uv);
     float4 baseColor = tex2D(screenTexture, uv);
     
     float maskOpacity = tex2D(waterMask, uv).a;
     float4 liquidTypeData = tex2D(liquidTypeMask, uv);
+    float4 lightData = tex2D(lightTexture, position * lightMapTransform.xy + lightMapTransform.zw);
     
     bool lava = liquidTypeData.r >= 0.01;
     bool honey = liquidTypeData.g >= 0.01;
@@ -187,6 +194,7 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     
     float reflectionBrightness = dot(reflectedColor.rgb, float3(0.3, 0.6, 0.1));
     float brightnessDifference = reflectionBrightness - baseBrightness;
+    float relativeLightIntensity = smoothstep(0.1, 0.4, dot((lightData / baseTileLight).rgb, 0.333));
     
     // Make relatively bright pixels brighter in the reflection
     // since it looks pretty.
@@ -200,9 +208,9 @@ float4 PixelShaderFunction(float2 uv : TEXCOORD0, float4 sampleColor : COLOR0) :
     float edgeTaper = smoothstep(0, 0.1, reflectedUv.x) * smoothstep(1, 0.9, reflectedUv.x) *
                       smoothstep(0, 0.1, reflectedUv.y) * smoothstep(1, 0.9, reflectedUv.y);
     
-    float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor * edgeTaper);
+    float4 result = lerp(baseColor, reflectedColor, applyReflections * reflectionInterpolant * darkeningFactor * edgeTaper * relativeLightIntensity);
     result = lerp(result, ApplyPostProcessing(result, shimmer), maskOpacity > 0);
-
+    
     return result;
 }
 

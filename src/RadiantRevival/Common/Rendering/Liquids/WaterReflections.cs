@@ -280,6 +280,8 @@ public static partial class WaterReflections
             shader.Parameters.surfaceTurbulenceTime = SurfaceTurbulenceTimer;
             shader.Parameters.reflectionVerticalScrunchingFactor = Settings.ReflectionVerticalScrunchingFactor;
             shader.Parameters.reflectionLightSharpnessFactor = Settings.ReflectionLightSharpnessFactor;
+            shader.Parameters.lightMapTransform = LightingEngine.GetTileSpaceTransform();
+            shader.Parameters.baseTileLight = Main.tileColor.ToVector4();
             shader.Parameters.waterMask = new HlslSampler2D
             {
                 Texture = waterMask,
@@ -309,6 +311,11 @@ public static partial class WaterReflections
             {
                 Texture = types,
                 Sampler = SamplerState.PointClamp,
+            };
+            shader.Parameters.lightTexture = new HlslSampler2D
+            {
+                Texture = LightingEngine.TileSpaceBuffer.Target,
+                Sampler = SamplerState.LinearClamp,
             };
             shader.Apply();
 
